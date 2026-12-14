@@ -100,6 +100,7 @@ app.get('/api/data', async (req, res) => {
       tasks: paginatedTasks,
       leadershipTasks: rawData.leadershipTasks || [],
       partyTasks: rawData.partyTasks || [],
+      secretTasks: rawData.secretTasks || [],
       totalTasks,
       page,
       limit,
@@ -237,6 +238,49 @@ app.get('/api/party-tasks', async (req, res) => {
   }
 });
 
+// 2.4 GET /api/secret-tasks (Danh sách Quản lý VB Mật - Sheet Tasks_VanBanMat)
+app.get('/api/secret-tasks', async (req, res) => {
+  try {
+    const rawData = await googleSheets.getData();
+    const page = parseInt(req.query.page, 10) || 1;
+    const limit = parseInt(req.query.limit, 10) || 50;
+
+    let tasks = [...(rawData.secretTasks || [])];
+    const { status, muc_do, department, assignee, search } = req.query;
+
+    if (status) tasks = tasks.filter(t => t.trang_thai === status);
+    if (muc_do) tasks = tasks.filter(t => t.muc_do === muc_do);
+    if (department) tasks = tasks.filter(t => t.phong_ban === department);
+    if (assignee) tasks = tasks.filter(t => t.nguoi_phu_trach === assignee);
+    if (search) {
+      const q = String(search).toLowerCase().trim();
+      tasks = tasks.filter(t =>
+        (t.ten_cong_viec || '').toLowerCase().includes(q) ||
+        (t.so_cong_van || '').toLowerCase().includes(q) ||
+        (t.noi_ban_hanh || '').toLowerCase().includes(q) ||
+        (t.mo_ta || '').toLowerCase().includes(q)
+      );
+    }
+
+    const totalTasks = tasks.length;
+    const totalPages = Math.ceil(totalTasks / limit) || 1;
+    const startIndex = (page - 1) * limit;
+    const paginatedTasks = tasks.slice(startIndex, startIndex + limit);
+
+    res.json({
+      success: true,
+      data: paginatedTasks,
+      totalTasks,
+      page,
+      limit,
+      totalPages
+    });
+  } catch (err) {
+    console.error('Lỗi [GET /api/secret-tasks]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
 // 3. POST /api/add
 app.post('/api/add', async (req, res) => {
   try {
@@ -271,18 +315,21 @@ app.post('/api/delete', async (req, res) => {
 
     const isLeadershipType = type === 'leadership_tasks' || type === 'leadership-tasks' || type === 'tasks_lanh_dao';
     const isPartyType = type === 'party_tasks' || type === 'party-tasks' || type === 'taks_dang' || type === 'tasks_dang';
+    const isSecretType = type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat';
 
-    if (type === 'tasks' || isLeadershipType || isPartyType) {
+    if (type === 'tasks' || isLeadershipType || isPartyType || isSecretType) {
       const currentData = await googleSheets.getData();
       const list = (type === 'tasks')
         ? (currentData.tasks || [])
         : isPartyType
           ? (currentData.partyTasks || [])
-          : (currentData.leadershipTasks || []);
+          : isSecretType
+            ? (currentData.secretTasks || [])
+            : (currentData.leadershipTasks || []);
       const targetTask = list.find(t =>
         String(t.id) === String(targetId) ||
-        String(t.ma_cv) === String(targetId) ||
-        (data?.ma_cv && String(t.ma_cv).toLowerCase() === String(data.ma_cv).toLowerCase())
+        (t.ma_cv && String(t.ma_cv) === String(targetId)) ||
+        (data?.ma_cv && t.ma_cv && String(t.ma_cv).toLowerCase() === String(data.ma_cv).toLowerCase())
       ) || data;
       const isUserAdmin = userRole === 'ADMIN';
 
@@ -352,13 +399,54 @@ app.post('/api/export-excel', async (req, res) => {
 
     const isLeadership = type === 'leadership_tasks' || type === 'leadership-tasks' || type === 'tasks_lanh_dao';
     const isParty = type === 'party_tasks' || type === 'party-tasks' || type === 'taks_dang' || type === 'tasks_dang';
+    const isSecret = type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat';
 
     let excelRows;
     let colWidths;
-    let sheetName = isParty ? 'CongViec_Dang' : (isLeadership ? 'LanhDao_GiaoViec' : 'CongViec');
-    let defaultFilename = isParty ? 'Danh_sach_cong_viec_Dang.xlsx' : (isLeadership ? 'Cong_viec_Lanh_dao_giao.xlsx' : 'Danh_sach_cong_viec.xlsx');
+    let sheetName = isSecret ? 'Tasks_VanBanMat' : (isParty ? 'CongViec_Dang' : (isLeadership ? 'LanhDao_GiaoViec' : 'CongViec'));
+    let defaultFilename = isSecret ? 'Danh_sach_VB_Mat.xlsx' : (isParty ? 'Danh_sach_cong_viec_Dang.xlsx' : (isLeadership ? 'Cong_viec_Lanh_dao_giao.xlsx' : 'Danh_sach_cong_viec.xlsx'));
 
-    if (isParty) {
+    if (isSecret) {
+      excelRows = tasks.map((task) => ({
+        'Nơi ban hành': task.noi_ban_hanh || '',
+        'Số công văn': task.so_cong_van || '',
+        'Tên công việc': task.ten_cong_viec || '',
+        'Mô tả': task.mo_ta || '',
+        'Người phụ trách': task.nguoi_phu_trach || '',
+        'Ngày tạo': task.ngay_tao || '',
+        'Deadline': task.deadline || '',
+        'Ngày hoàn thành': task.ngay_hoan_thanh || '',
+        'Trạng thái': task.trang_thai || '',
+        'Kết quả': task.ket_qua || '',
+        'Ghi chú': task.ghi_chu || '',
+        'Số ngày còn lại': task.so_ngay_con_lai || '',
+        'Số ngày trễ': task.so_ngay_tre || '',
+        'Đánh giá': googleSheets.calculateEvaluation ? googleSheets.calculateEvaluation(task) : (task.danh_gia || ''),
+        'Đơn vị/Người phối hợp': task.don_vi_phoi_hop || '',
+        'Mức độ': task.muc_do || '',
+        'Phòng ban': task.phong_ban || ''
+      }));
+
+      colWidths = [
+        { wch: 24 }, // A: Nơi ban hành
+        { wch: 22 }, // B: Số công văn
+        { wch: 45 }, // C: Tên công việc
+        { wch: 35 }, // D: Mô tả
+        { wch: 22 }, // E: Người phụ trách
+        { wch: 14 }, // F: Ngày tạo
+        { wch: 14 }, // G: Deadline
+        { wch: 16 }, // H: Ngày hoàn thành
+        { wch: 16 }, // I: Trạng thái
+        { wch: 30 }, // J: Kết quả
+        { wch: 25 }, // K: Ghi chú
+        { wch: 16 }, // L: Số ngày còn lại
+        { wch: 14 }, // M: Số ngày trễ
+        { wch: 16 }, // N: Đánh giá
+        { wch: 25 }, // O: Đơn vị/Người phối hợp
+        { wch: 16 }, // P: Mức độ
+        { wch: 22 }  // Q: Phòng ban
+      ];
+    } else if (isParty) {
       excelRows = tasks.map((task, index) => ({
         'STT': index + 1,
         'Mã CV': task.ma_cv || `CVD${String(index + 1).padStart(3, '0')}`,

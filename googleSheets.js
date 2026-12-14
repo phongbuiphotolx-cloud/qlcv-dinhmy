@@ -133,6 +133,7 @@ function loadInitialInMemoryData() {
         tasks: tasks.map((t, idx) => ({ ...t, id: idx + 1, excel_row: idx + 4 })),
         leadershipTasks: [],
         partyTasks: [],
+        secretTasks: [],
         employees: [
           { ma_nv: 'NV001', ho_ten: 'Phạm Duy Thảo', phong_ban: 'Kinh tế', chuc_vu: 'Chuyên viên', trang_thai: 'Đang làm việc', ghi_chu: 'Đang làm việc' },
           { ma_nv: 'NV002', ho_ten: 'Cao Trần Quang', phong_ban: 'Kinh tế', chuc_vu: 'Chuyên viên', trang_thai: 'Đang làm việc', ghi_chu: 'Đang làm việc' },
@@ -142,6 +143,7 @@ function loadInitialInMemoryData() {
           departments: ['Kinh tế', 'VH - XH', 'Văn phòng UBND', 'Trung tâm PVHCC', 'Trung tâm DVTH', 'Hội đồng nhân dân', 'Đô thị'],
           agencies: ['Sở Tài Chính', 'Sở Xây dựng', 'Sở Nông nghiệp và PTNT'],
           partyAgencies: ['Đảng ủy xã Định Mỹ', 'Ban Thường vụ Đảng ủy', 'Thường trực Đảng ủy', 'Tỉnh ủy An Giang'],
+          secretLevels: ['Mật', 'Tối mật', 'Tuyệt mật'],
           empStatuses: ['Đang làm việc', 'Tạm nghỉ', 'Nghỉ việc'],
           leaders: [
             { name: 'BT - Trần Thanh Hải', status: 'Hiện' },
@@ -168,11 +170,13 @@ function loadInitialInMemoryData() {
     tasks: [],
     leadershipTasks: [],
     partyTasks: [],
+    secretTasks: [],
     employees: [],
     categories: {
       departments: ['Kinh tế', 'VH - XH', 'Văn phòng UBND', 'Trung tâm PVHCC', 'Trung tâm DVTH', 'Hội đồng nhân dân', 'Đô thị'],
       agencies: [],
       partyAgencies: ['Đảng ủy xã Định Mỹ', 'Ban Thường vụ Đảng ủy', 'Thường trực Đảng ủy', 'Tỉnh ủy An Giang'],
+      secretLevels: ['Mật', 'Tối mật', 'Tuyệt mật'],
       empStatuses: ['Đang làm việc', 'Tạm nghỉ', 'Nghỉ việc'],
       leaders: [
         { name: 'BT - Trần Thanh Hải', status: 'Hiện' },
@@ -363,7 +367,7 @@ async function ensureSheetTabs(spreadsheetId) {
     const meta = await sheets.spreadsheets.get({ spreadsheetId });
     const existingTitles = (meta.data.sheets || []).map(s => s.properties.title);
 
-    const requiredTabs = ['Tasks', 'Employees', 'Settings', 'Tasks_LanhDao_TheoDoi', 'Taks_Dang'];
+    const requiredTabs = ['Tasks', 'Employees', 'Settings', 'Tasks_LanhDao_TheoDoi', 'Taks_Dang', 'Tasks_VanBanMat'];
     const addRequests = [];
 
     for (const tab of requiredTabs) {
@@ -406,6 +410,21 @@ async function ensureSheetTabs(spreadsheetId) {
               'Mã CV', 'Nơi ban hành', 'Số Công văn', 'Tên công việc', 'Mô tả', 'Phòng ban',
               'Ngày tạo', 'Deadline', 'Ngày hoàn thành', 'Trạng thái', 'Kết quả (Sản phẩm, Văn bản ban hành)',
               'Ghi chú', 'Số ngày còn lại', 'Số ngày trễ', 'Đánh giá', 'Đơn vị phối hợp'
+            ]]
+          }
+        });
+      }
+
+      if (addRequests.some(r => r.addSheet?.properties?.title === 'Tasks_VanBanMat')) {
+        await sheets.spreadsheets.values.update({
+          spreadsheetId,
+          range: 'Tasks_VanBanMat!A3:Q3',
+          valueInputOption: 'USER_ENTERED',
+          requestBody: {
+            values: [[
+              'Nơi ban hành', 'Số công văn', 'Tên công việc', 'Mô tả', 'Người phụ trách',
+              'Ngày tạo', 'Deadline', 'Ngày hoàn thành', 'Trạng thái', 'Kết quả',
+              'Ghi chú', 'Số ngày còn lại', 'Số ngày trễ', 'Đánh giá', 'Đơn vị/Người phối hợp', 'Mức độ', 'Phòng ban'
             ]]
           }
         });
@@ -507,10 +526,10 @@ async function getData(forceRefresh = false) {
   try {
     await ensureSheetTabs(spreadsheetId);
 
-    // Dải ô động cho Tasks!A1:T, Settings!A1:R500, Tasks_LanhDao_TheoDoi!A1:Q và Taks_Dang!A1:P
+    // Dải ô động cho Tasks!A1:T, Settings!A1:S500, Tasks_LanhDao_TheoDoi!A1:Q, Taks_Dang!A1:P và Tasks_VanBanMat!A1:Q
     const res = await sheets.spreadsheets.values.batchGet({
       spreadsheetId,
-      ranges: ['Tasks!A1:T', 'Employees!A1:E500', 'Settings!A1:R500', 'Tasks_LanhDao_TheoDoi!A1:Q', 'Taks_Dang!A1:P']
+      ranges: ['Tasks!A1:T', 'Employees!A1:E500', 'Settings!A1:S500', 'Tasks_LanhDao_TheoDoi!A1:Q', 'Taks_Dang!A1:P', 'Tasks_VanBanMat!A1:Q']
     });
 
     const valueRanges = res.data.valueRanges || [];
@@ -519,6 +538,7 @@ async function getData(forceRefresh = false) {
     const setRows = valueRanges[2]?.values || [];
     const leadershipRows = valueRanges[3]?.values || [];
     const partyRows = valueRanges[4]?.values || [];
+    const secretRows = valueRanges[5]?.values || [];
 
     // Nếu Sheet trống, tự động nạp dữ liệu mẫu ban đầu
     if (tasksRows.length <= 3 && empRows.length <= 3) {
@@ -658,6 +678,57 @@ async function getData(forceRefresh = false) {
       });
     }
 
+    // 1.3 Parse Tasks_VanBanMat (Hàng dữ liệu bắt đầu từ Row 4 vì Row 3 là Header, Cột A đến Cột P)
+    const secretTasks = [];
+    let secretIdCounter = 1;
+    for (let r = 3; r < secretRows.length; r++) {
+      const row = secretRows[r] || [];
+      const noi_ban_hanh = String(row[0] || '').trim();
+      const so_cong_van = String(row[1] || '').trim();
+      const ten_cong_viec = String(row[2] || '').trim();
+
+      if (!so_cong_van && !ten_cong_viec && !noi_ban_hanh) continue;
+      if (
+        noi_ban_hanh.toLowerCase() === 'nơi ban hành' ||
+        so_cong_van.toLowerCase() === 'số công văn' ||
+        ten_cong_viec.toLowerCase() === 'tên công việc'
+      ) {
+        continue;
+      }
+
+      const trang_thai = String(row[8] || 'Đang thực hiện').trim();
+      const deadline = String(row[6] || '').trim();
+      const ngay_hoan_thanh = String(row[7] || '').trim();
+      const rawDanhGia = String(row[13] || '').trim();
+      const computedDanhGia = calculateEvaluation({
+        trang_thai,
+        deadline,
+        ngay_hoan_thanh
+      });
+
+      secretTasks.push({
+        id: secretIdCounter++,
+        excel_row: r + 1,
+        noi_ban_hanh: noi_ban_hanh,                      // A (0): Nơi ban hành
+        so_cong_van: so_cong_van,                        // B (1): Số công văn
+        ten_cong_viec: ten_cong_viec,                    // C (2): Tên công việc
+        mo_ta: String(row[3] || ''),                     // D (3): Mô tả
+        nguoi_phu_trach: String(row[4] || ''),           // E (4): Người phụ trách
+        ngay_tao: String(row[5] || ''),                  // F (5): Ngày tạo
+        deadline: deadline,                              // G (6): Deadline
+        ngay_hoan_thanh: ngay_hoan_thanh,                // H (7): Ngày hoàn thành
+        trang_thai: trang_thai,                          // I (8): Trạng thái
+        ket_qua: String(row[9] || ''),                   // J (9): Kết quả
+        ghi_chu: String(row[10] || ''),                  // K (10): Ghi chú
+        so_ngay_con_lai: String(row[11] || ''),          // L (11): Số ngày còn lại (công thức sheet)
+        so_ngay_tre: String(row[12] || ''),              // M (12): Số ngày trễ (công thức sheet)
+        danh_gia: computedDanhGia || (rawDanhGia && rawDanhGia !== '--' ? rawDanhGia : ''), // N (13): Đánh giá
+        don_vi_phoi_hop: String(row[14] || ''),          // O (14): Đơn vị/Người phối hợp
+        muc_do: String(row[15] || '').trim(),            // P (15): Mức độ (Mức độ mật)
+        phong_ban: String(row[16] || '').trim()          // Q (16): Phòng ban
+      });
+    }
+
     // 2. Parse Employees
     const employees = [];
     for (let r = 3; r < empRows.length; r++) {
@@ -720,6 +791,20 @@ async function getData(forceRefresh = false) {
       }
     }
 
+    // Đọc danh sách "Mức độ mật" trực tiếp từ Cột S (index 18) của sheet Settings
+    const secretLevels = [];
+    for (let r = 0; r < setRows.length; r++) {
+      const val = String(setRows[r]?.[18] || '').trim();
+      if (!val) continue;
+      const lowerVal = val.toLowerCase();
+      if (r < 3 && (lowerVal.includes('mức độ') || lowerVal === 'độ mật')) {
+        continue;
+      }
+      if (!secretLevels.includes(val)) {
+        secretLevels.push(val);
+      }
+    }
+
     const empStatuses = [];
     for (let r = 3; r < setRows.length; r++) {
       const val = String(setRows[r]?.[4] || '').trim();
@@ -767,13 +852,14 @@ async function getData(forceRefresh = false) {
       tasks,
       leadershipTasks,
       partyTasks,
+      secretTasks,
       employees,
-      categories: { departments, agencies, partyAgencies, empStatuses, leaders },
+      categories: { departments, agencies, partyAgencies, secretLevels, empStatuses, leaders },
       users,
       fileStatus: {
         lastModified: new Date().toISOString(),
         ticks: Date.now(),
-        size: (tasks.length + leadershipTasks.length + partyTasks.length) * 100 + 1000,
+        size: (tasks.length + leadershipTasks.length + partyTasks.length + secretTasks.length) * 100 + 1000,
         spreadsheetId
       }
     };
@@ -829,6 +915,11 @@ async function addItem(type, data) {
       const ma_cv = data.ma_cv || `CVD${String(id).padStart(3, '0')}`;
       memData.partyTasks.push({ ...data, id, ma_cv });
       return { success: true, id, ma_cv, message: 'Added party task (in-memory)' };
+    } else if (type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat') {
+      if (!memData.secretTasks) memData.secretTasks = [];
+      const id = memData.secretTasks.length + 1;
+      memData.secretTasks.push({ ...data, id });
+      return { success: true, id, message: 'Added secret task (in-memory)' };
     } else {
       memData.tasks.push({ ...data, id: memData.tasks.length + 1 });
     }
@@ -999,6 +1090,59 @@ async function addItem(type, data) {
 
     clearDataCache();
     return { success: true, id: taskNum, ma_cv: ma_cv, excel_row: targetRow, message: 'Added party task successfully' };
+  }
+
+  if (type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat') {
+    const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: 'Tasks_VanBanMat!A4:C' });
+    const existing = res.data.values || [];
+
+    // Tìm dòng cuối cùng có dữ liệu ở cột A:C để tránh nhảy xuống cuối do các dòng công thức có sẵn ở L:N
+    let lastNonEmptyIdx = -1;
+    for (let i = existing.length - 1; i >= 0; i--) {
+      const r = existing[i] || [];
+      if (String(r[0] || '').trim() || String(r[1] || '').trim() || String(r[2] || '').trim()) {
+        lastNonEmptyIdx = i;
+        break;
+      }
+    }
+    const targetRow = lastNonEmptyIdx + 1 + 4;
+    const statusVal = data.trang_thai || 'Đang thực hiện';
+
+    // CHỈ ghi Cột A đến K (11 cột) và Cột O đến P (2 cột).
+    // Tuyệt đối KHÔNG ghi đè lên các cột L, M, N chứa công thức tự động trên sheet Tasks_VanBanMat.
+    const rowAK = [
+      String(data.noi_ban_hanh || ''),     // A: Nơi ban hành
+      String(data.so_cong_van || ''),      // B: Số công văn
+      String(data.ten_cong_viec || ''),    // C: Tên công việc
+      String(data.mo_ta || ''),            // D: Mô tả
+      String(data.nguoi_phu_trach || ''),  // E: Người phụ trách
+      String(data.ngay_tao || ''),         // F: Ngày tạo
+      String(data.deadline || ''),         // G: Deadline
+      String(data.ngay_hoan_thanh || ''),  // H: Ngày hoàn thành
+      String(statusVal),                   // I: Trạng thái
+      String(data.ket_qua || ''),          // J: Kết quả
+      String(data.ghi_chu || '')           // K: Ghi chú
+    ];
+
+    const rowOQ = [
+      String(data.don_vi_phoi_hop || ''),  // O: Đơn vị/Người phối hợp
+      String(data.muc_do || ''),           // P: Mức độ (Mức độ mật)
+      String(data.phong_ban || '')         // Q: Phòng ban
+    ];
+
+    await sheets.spreadsheets.values.batchUpdate({
+      spreadsheetId,
+      requestBody: {
+        valueInputOption: 'USER_ENTERED',
+        data: [
+          { range: `Tasks_VanBanMat!A${targetRow}:K${targetRow}`, values: [rowAK] },
+          { range: `Tasks_VanBanMat!O${targetRow}:Q${targetRow}`, values: [rowOQ] }
+        ]
+      }
+    });
+
+    clearDataCache();
+    return { success: true, id: targetRow - 3, excel_row: targetRow, message: 'Added secret task successfully' };
   }
 
   if (type === 'departments') {
@@ -1228,6 +1372,10 @@ async function updateItem(type, data) {
       if (!memData.partyTasks) memData.partyTasks = [];
       const idx = memData.partyTasks.findIndex(t => t.id === data.id || t.ma_cv === data.ma_cv);
       if (idx !== -1) memData.partyTasks[idx] = { ...memData.partyTasks[idx], ...data };
+    } else if (type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat') {
+      if (!memData.secretTasks) memData.secretTasks = [];
+      const idx = memData.secretTasks.findIndex(t => t.id === data.id);
+      if (idx !== -1) memData.secretTasks[idx] = { ...memData.secretTasks[idx], ...data };
     } else if (type === 'tasks') {
       const idx = memData.tasks.findIndex(t => t.id === data.id);
       if (idx !== -1) memData.tasks[idx] = { ...memData.tasks[idx], ...data };
@@ -1632,6 +1780,84 @@ async function updateItem(type, data) {
     return { success: true, id: data.id, excel_row: targetRow, message: 'Updated party task successfully' };
   }
 
+  if (type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat') {
+    const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: 'Tasks_VanBanMat!A4:Q' });
+    const rows = res.data.values || [];
+    let targetRow = 0;
+
+    if (data.excel_row && parseInt(data.excel_row, 10) >= 4) {
+      targetRow = parseInt(data.excel_row, 10);
+    }
+
+    const cleanSoCV = String(data.so_cong_van || '').trim();
+    if (!targetRow && cleanSoCV) {
+      for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i][1] || '').trim().toLowerCase() === cleanSoCV.toLowerCase()) {
+          targetRow = i + 4;
+          break;
+        }
+      }
+    }
+
+    if (!targetRow && data.id) {
+      const reqId = parseInt(data.id, 10);
+      let currentId = 1;
+      for (let i = 0; i < rows.length; i++) {
+        const noiBH = String(rows[i][0] || '').trim();
+        const soCV = String(rows[i][1] || '').trim();
+        const tenCV = String(rows[i][2] || '').trim();
+        if (!noiBH && !soCV && !tenCV) continue;
+        if (currentId === reqId) {
+          targetRow = i + 4;
+          break;
+        }
+        currentId++;
+      }
+    }
+
+    if (!targetRow && data.id) {
+      targetRow = parseInt(data.id, 10) + 3;
+    }
+
+    if (targetRow >= 4) {
+      const cur = rows[targetRow - 4] || [];
+      // CHỈ cập nhật Cột A đến K và Cột O đến Q, giữ nguyên vẹn công thức ở cột L, M, N
+      const rowAK = [
+        data.noi_ban_hanh !== undefined ? String(data.noi_ban_hanh) : (cur[0] || ''),
+        data.so_cong_van !== undefined ? String(data.so_cong_van) : (cur[1] || ''),
+        data.ten_cong_viec !== undefined ? String(data.ten_cong_viec) : (cur[2] || ''),
+        data.mo_ta !== undefined ? String(data.mo_ta) : (cur[3] || ''),
+        data.nguoi_phu_trach !== undefined ? String(data.nguoi_phu_trach) : (cur[4] || ''),
+        data.ngay_tao !== undefined ? String(data.ngay_tao) : (cur[5] || ''),
+        data.deadline !== undefined ? String(data.deadline) : (cur[6] || ''),
+        data.ngay_hoan_thanh !== undefined ? String(data.ngay_hoan_thanh) : (cur[7] || ''),
+        data.trang_thai !== undefined ? String(data.trang_thai) : (cur[8] || ''),
+        data.ket_qua !== undefined ? String(data.ket_qua) : (cur[9] || ''),
+        data.ghi_chu !== undefined ? String(data.ghi_chu) : (cur[10] || '')
+      ];
+
+      const rowOQ = [
+        data.don_vi_phoi_hop !== undefined ? String(data.don_vi_phoi_hop) : (cur[14] || ''),
+        data.muc_do !== undefined ? String(data.muc_do) : (cur[15] || ''),
+        data.phong_ban !== undefined ? String(data.phong_ban) : (cur[16] || '')
+      ];
+
+      await sheets.spreadsheets.values.batchUpdate({
+        spreadsheetId,
+        requestBody: {
+          valueInputOption: 'USER_ENTERED',
+          data: [
+            { range: `Tasks_VanBanMat!A${targetRow}:K${targetRow}`, values: [rowAK] },
+            { range: `Tasks_VanBanMat!O${targetRow}:Q${targetRow}`, values: [rowOQ] }
+          ]
+        }
+      });
+    }
+
+    clearDataCache();
+    return { success: true, id: data.id, excel_row: targetRow, message: 'Updated secret task successfully' };
+  }
+
   // Default: Tasks
   const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: 'Tasks!A4:T' });
   const rows = res.data.values || [];
@@ -1735,6 +1961,9 @@ async function deleteItem(type, id, data) {
     } else if (type === 'party_tasks' || type === 'party-tasks' || type === 'taks_dang' || type === 'tasks_dang') {
       if (!memData.partyTasks) memData.partyTasks = [];
       memData.partyTasks = memData.partyTasks.filter(t => t.id !== parseInt(id, 10) && t.ma_cv !== id);
+    } else if (type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat') {
+      if (!memData.secretTasks) memData.secretTasks = [];
+      memData.secretTasks = memData.secretTasks.filter(t => t.id !== parseInt(id, 10));
     } else if (type === 'tasks') {
       memData.tasks = memData.tasks.filter(t => t.id !== parseInt(id, 10));
     }
@@ -2040,6 +2269,86 @@ async function deleteItem(type, id, data) {
       ma_cv: cleanMaCV,
       deletedRow: targetRow,
       message: 'Đã xóa công việc Đảng thành công khỏi Google Sheets'
+    };
+  }
+
+  if (type === 'secret_tasks' || type === 'secret-tasks' || type === 'tasks_vanbanmat' || type === 'van_ban_mat' || type === 'vb_mat') {
+    const res = await sheets.spreadsheets.values.get({ spreadsheetId, range: 'Tasks_VanBanMat!A4:Q' });
+    const rows = res.data.values || [];
+    let targetRow = 0;
+
+    const cleanSoCV = String(data?.so_cong_van || '').trim();
+    const cleanTenCV = String(data?.ten_cong_viec || '').trim();
+
+    // 1. Ưu tiên khớp chính xác cả Số công văn (cột B) và Tên công việc (cột C)
+    if (cleanSoCV && cleanTenCV) {
+      for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i][1] || '').trim().toLowerCase() === cleanSoCV.toLowerCase() &&
+            String(rows[i][2] || '').trim().toLowerCase() === cleanTenCV.toLowerCase()) {
+          targetRow = i + 4;
+          break;
+        }
+      }
+    }
+
+    // 2. Kiểm tra excel_row nếu hợp lệ và dòng có dữ liệu
+    if (!targetRow && data?.excel_row && parseInt(data.excel_row, 10) >= 4) {
+      const candidateRow = parseInt(data.excel_row, 10);
+      const r = rows[candidateRow - 4] || [];
+      if (String(r[0] || '').trim() || String(r[1] || '').trim() || String(r[2] || '').trim()) {
+        targetRow = candidateRow;
+      }
+    }
+
+    // 3. Khớp Số công văn (cột B)
+    if (!targetRow && cleanSoCV) {
+      for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i][1] || '').trim().toLowerCase() === cleanSoCV.toLowerCase()) {
+          targetRow = i + 4;
+          break;
+        }
+      }
+    }
+
+    // 4. Khớp Tên công việc (cột C)
+    if (!targetRow && cleanTenCV) {
+      for (let i = 0; i < rows.length; i++) {
+        if (String(rows[i][2] || '').trim().toLowerCase() === cleanTenCV.toLowerCase()) {
+          targetRow = i + 4;
+          break;
+        }
+      }
+    }
+
+    // 5. Khớp theo ID thứ tự
+    if (!targetRow && id && !isNaN(parseInt(id, 10))) {
+      const targetId = parseInt(id, 10);
+      let currentId = 1;
+      for (let i = 0; i < rows.length; i++) {
+        const noiBH = String(rows[i][0] || '').trim();
+        const soCV = String(rows[i][1] || '').trim();
+        const tenCV = String(rows[i][2] || '').trim();
+        if (!noiBH && !soCV && !tenCV) continue;
+        if (currentId === targetId) {
+          targetRow = i + 4;
+          break;
+        }
+        currentId++;
+      }
+    }
+
+    if (!targetRow || targetRow < 4) {
+      console.error(`[deleteItem secret_tasks] Không tìm thấy dòng VB Mật cần xóa trên Google Sheets:`, { id, cleanSoCV, cleanTenCV });
+      return { success: false, error: `Không tìm thấy dòng công việc VB Mật ${cleanSoCV || id} cần xóa trên Google Sheets!` };
+    }
+
+    await deleteSheetRow(spreadsheetId, 'Tasks_VanBanMat', targetRow);
+    clearDataCache();
+    return {
+      success: true,
+      id,
+      deletedRow: targetRow,
+      message: 'Đã xóa công việc Văn bản mật thành công khỏi Google Sheets'
     };
   }
 

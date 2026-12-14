@@ -219,6 +219,10 @@ const ROUTE_MAP = {
   '/cong-viec-dang': 'party-tasks',
   '/quan-ly-cong-viec-dang': 'party-tasks',
   '/party-tasks': 'party-tasks',
+  '/quan-ly-vb-mat': 'secret-tasks',
+  '/vb-mat': 'secret-tasks',
+  '/van-ban-mat': 'secret-tasks',
+  '/secret-tasks': 'secret-tasks',
   '/lanh-dao-giao-viec': 'leadership-tasks',
   '/cong-viec-lanh-dao': 'leadership-tasks',
   '/cong-viec-lanh-dao-giao': 'leadership-tasks',
@@ -242,6 +246,7 @@ const TAB_TO_ROUTE = {
   'dashboard': '/dashboard',
   'tasks': '/quan-ly-cong-viec',
   'party-tasks': '/cong-viec-dang',
+  'secret-tasks': '/quan-ly-vb-mat',
   'leadership-tasks': '/lanh-dao-giao-viec',
   'leadership-reports': '/bao-cao-lanh-dao-giao-viec',
   'employees': '/cong-chuc',
@@ -257,6 +262,12 @@ const TAB_TO_ROUTE = {
   'category-employees': '/cong-chuc',
   'category-accounts': '/tai-khoan',
   'settings': '/cai-dat-he-thong'
+};
+
+const SECRET_TASKS_ALLOWED_USERS = ['admin', 'ubnd.lanhdao'];
+const canAccessSecretTasks = (u) => {
+  if (!u || !u.username) return false;
+  return SECRET_TASKS_ALLOWED_USERS.includes(String(u.username).trim().toLowerCase());
 };
 
 const getTabFromPath = (pathname) => {
@@ -324,6 +335,7 @@ function App() {
   const [tasks, setTasks] = useState(() => sortTasksDeterministically(window.INITIAL_TASKS || []));
   const [leadershipTasks, setLeadershipTasks] = useState(() => sortTasksDeterministically(window.INITIAL_LEADERSHIP_TASKS || []));
   const [partyTasks, setPartyTasks] = useState(() => sortTasksDeterministically(window.INITIAL_PARTY_TASKS || []));
+  const [secretTasks, setSecretTasks] = useState(() => sortTasksDeterministically(window.INITIAL_SECRET_TASKS || []));
   const [employees, setEmployees] = useState(window.INITIAL_EMPLOYEES || []);
   const [categories, setCategories] = useState(window.INITIAL_CATEGORIES || {});
 
@@ -362,6 +374,9 @@ function App() {
         if (data.partyTasks && Array.isArray(data.partyTasks)) {
           setPartyTasks(sortTasksDeterministically(data.partyTasks));
         }
+        if (data.secretTasks && Array.isArray(data.secretTasks)) {
+          setSecretTasks(sortTasksDeterministically(data.secretTasks));
+        }
         if (data.employees && Array.isArray(data.employees)) {
           setEmployees(data.employees);
         }
@@ -397,6 +412,7 @@ function App() {
   const [selectedTaskIds, setSelectedTaskIds] = useState([]);
   const [selectedLeadershipTaskIds, setSelectedLeadershipTaskIds] = useState([]);
   const [selectedPartyTaskIds, setSelectedPartyTaskIds] = useState([]);
+  const [selectedSecretTaskIds, setSelectedSecretTaskIds] = useState([]);
   const [modals, setModals] = useState({
     addTask: false,
     editTask: null,
@@ -407,12 +423,17 @@ function App() {
     addPartyTask: false,
     editPartyTask: null,
     partyTaskDetail: null,
+    addSecretTask: false,
+    editSecretTask: null,
+    secretTaskDetail: null,
     confirmDelete: null,
     confirmBulkDelete: false,
     confirmDeleteLeadership: null,
     confirmBulkDeleteLeadership: false,
     confirmDeleteParty: null,
     confirmBulkDeleteParty: false,
+    confirmDeleteSecret: null,
+    confirmBulkDeleteSecret: false,
     mobileFilter: false
   });
 
@@ -566,17 +587,20 @@ function App() {
   // - ADMIN: Quản trị hệ thống cao nhất (thấy tất cả menu, danh mục, cài đặt hệ thống)
   // - ALL: Xem tổng hợp & chọn tất cả các phòng ban trong nghiệp vụ (không xem menu quản trị)
   const isAdmin = user?.role === 'ADMIN';
+  const hasSecretTasksAccess = canAccessSecretTasks(user);
   const hasAllDeptAccess = user?.role === 'ADMIN' || user?.role === 'ALL' || user?.department === 'ALL';
   const isEdit = user?.role === 'EDIT' || user?.role === 'ALL' || isAdmin;
   const isViewOnly = user?.role === 'VIEW' && !isAdmin && user?.role !== 'ALL';
   const userDept = user?.department || (hasAllDeptAccess ? 'ALL' : 'Kinh tế');
 
-  // Protect menu tabs for non-admin users (only ADMIN can access categories and settings)
+  // Protect menu tabs for non-admin users (only ADMIN can access categories/settings; only admin & ubnd.lanhdao can access VB Mật)
   useEffect(() => {
     if (user && !isAdmin && (activeTab === 'categories' || activeTab.startsWith('category-') || activeTab === 'settings')) {
       setActiveTab('dashboard');
+    } else if (user && !hasSecretTasksAccess && activeTab === 'secret-tasks') {
+      setActiveTab('dashboard');
     }
-  }, [user, isAdmin, activeTab]);
+  }, [user, isAdmin, hasSecretTasksAccess, activeTab]);
 
   // Department task filtering according to role
   const visibleTasks = useMemo(() => {
@@ -1471,6 +1495,302 @@ function App() {
     }
   };
 
+  // Handlers for Secret Document Tasks (Quản lý VB Mật - Sheet Tasks_VanBanMat)
+  const handleCreateSecretTask = async (newTaskData) => {
+    if (isViewOnly) {
+      addToast('danger', 'Từ chối truy cập', 'Tài khoản VIEW chỉ có quyền xem, không thể thêm mới văn bản mật!');
+      return;
+    }
+    const nextId = secretTasks.reduce((max, t) => Math.max(max, Number(t.id) || 0), 0) + 1;
+    const defaultSecretLevel = (categories?.secretLevels && categories.secretLevels.length > 0)
+      ? categories.secretLevels[0]
+      : 'Mật';
+
+    const newTask = {
+      id: nextId,
+      noi_ban_hanh: newTaskData.noi_ban_hanh || 'UBND tỉnh',
+      so_cong_van: newTaskData.so_cong_van || '',
+      ten_cong_viec: newTaskData.ten_cong_viec || '',
+      mo_ta: newTaskData.mo_ta || '',
+      nguoi_phu_trach: newTaskData.nguoi_phu_trach || '',
+      ngay_tao: newTaskData.ngay_tao || formatDate(new Date()),
+      deadline: newTaskData.deadline || '',
+      ngay_hoan_thanh: newTaskData.ngay_hoan_thanh || '',
+      trang_thai: newTaskData.trang_thai || 'Đang thực hiện',
+      ket_qua: newTaskData.ket_qua || '',
+      ghi_chu: newTaskData.ghi_chu || '',
+      so_ngay_con_lai: '',
+      so_ngay_tre: '',
+      danh_gia: calculateEvaluation({
+        trang_thai: newTaskData.trang_thai || 'Đang thực hiện',
+        deadline: newTaskData.deadline || '',
+        ngay_hoan_thanh: newTaskData.ngay_hoan_thanh || ''
+      }),
+      don_vi_phoi_hop: newTaskData.don_vi_phoi_hop || '',
+      muc_do: newTaskData.muc_do || defaultSecretLevel,
+      phong_ban: newTaskData.phong_ban || ''
+    };
+
+    setSecretTasks(prev => sortTasksDeterministically([newTask, ...prev]));
+    setModals(prev => ({ ...prev, addSecretTask: false }));
+    addToast('success', 'Thành công', 'Thêm mới công việc Văn bản mật thành công');
+    setIsSyncing(true);
+
+    try {
+      const res = await fetch('/api/add', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ type: 'secret_tasks', data: newTask })
+      });
+      if (res.ok) {
+        await refreshDataFromBackend(true);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        addToast('danger', 'Lỗi lưu dữ liệu', `Không thể lưu vào sheet Tasks_VanBanMat: ${errData.error || res.status}`);
+        await refreshDataFromBackend(true);
+      }
+    } catch (e) {
+      console.error('Background sync add secret task error:', e);
+      addToast('danger', 'Lỗi kết nối', 'Không thể kết nối đến máy chủ!');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleUpdateSecretTask = async (updatedTask) => {
+    if (isViewOnly) {
+      addToast('danger', 'Từ chối truy cập', 'Tài khoản VIEW chỉ có quyền xem, không thể chỉnh sửa văn bản mật!');
+      return;
+    }
+
+    if (!updatedTask || !updatedTask.id) {
+      addToast('danger', 'Lỗi dữ liệu', 'Không tìm thấy ID công việc VB Mật để cập nhật!');
+      return;
+    }
+
+    const originalTask = secretTasks.find(t => t.id === updatedTask.id);
+    const fullPayload = {
+      ...originalTask,
+      ...updatedTask,
+      excel_row: updatedTask.excel_row || originalTask?.excel_row || null
+    };
+
+    setSecretTasks(prev => sortTasksDeterministically(prev.map(t => t.id === updatedTask.id ? { ...t, ...fullPayload } : t)));
+    setModals(prev => ({ ...prev, editSecretTask: null }));
+    addToast('success', 'Thành công', 'Cập nhật công việc Văn bản mật thành công');
+    setIsSyncing(true);
+
+    try {
+      const res = await fetch('/api/update', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ type: 'secret_tasks', data: fullPayload })
+      });
+      if (res.ok) {
+        await refreshDataFromBackend(true);
+      } else {
+        const errData = await res.json().catch(() => ({}));
+        addToast('danger', 'Lỗi cập nhật', `Không thể lưu vào sheet Tasks_VanBanMat: ${errData.error || res.status}`);
+        await refreshDataFromBackend(true);
+      }
+    } catch (e) {
+      console.error('Background sync update secret task error:', e);
+      addToast('danger', 'Lỗi kết nối', 'Không thể kết nối đến server backend local!');
+      await refreshDataFromBackend(true);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleDeleteSecretTask = async (taskId) => {
+    if (isViewOnly) {
+      addToast('danger', 'Từ chối truy cập', 'Tài khoản VIEW chỉ có quyền xem, không thể xóa văn bản mật!');
+      return;
+    }
+    const target = secretTasks.find(t => t.id === taskId);
+    if (!target) return;
+
+    if (target.trang_thai === 'Hoàn thành' && !isAdmin) {
+      addToast('danger', 'Từ chối truy cập', 'Công việc đã hoàn thành: Chỉ tài khoản Quản trị tối cao (ADMIN) mới có quyền xóa!');
+      return;
+    }
+
+    const previousTasks = [...secretTasks];
+
+    setSecretTasks(prev => sortTasksDeterministically(prev.filter(t => t.id !== target.id)));
+    setModals(prev => ({ ...prev, confirmDeleteSecret: null }));
+    setIsSyncing(true);
+
+    try {
+      const res = await fetch('/api/delete', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({
+          type: 'secret_tasks',
+          id: target.id,
+          data: {
+            id: target.id,
+            excel_row: target.excel_row,
+            so_cong_van: target.so_cong_van,
+            ten_cong_viec: target.ten_cong_viec,
+            trang_thai: target.trang_thai
+          },
+          userRole: user?.role,
+          userDepartment: user?.department
+        })
+      });
+
+      const resData = await res.json().catch(() => ({}));
+
+      if (!res.ok || resData.success === false) {
+        setSecretTasks(previousTasks);
+        addToast('danger', 'Lỗi xóa công việc', resData.error || 'Máy chủ Google Sheets từ chối yêu cầu xóa!');
+        await refreshDataFromBackend(true);
+      } else {
+        setSecretTasks(prev => sortTasksDeterministically(prev.filter(t => t.id !== target.id)));
+        addToast('success', 'Đã xóa thành công', `Đã xóa vĩnh viễn văn bản mật "${target.ten_cong_viec || target.so_cong_van}" khỏi sheet Tasks_VanBanMat!`);
+        await refreshDataFromBackend(true);
+      }
+    } catch (e) {
+      console.error('Lỗi khi xóa công việc VB Mật:', e);
+      setSecretTasks(previousTasks);
+      addToast('danger', 'Lỗi kết nối máy chủ', `Không thể kết nối đến máy chủ: ${e.message || 'Lỗi mạng'}`);
+      await refreshDataFromBackend(true);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleBulkCompleteSecret = async () => {
+    if (isViewOnly || selectedSecretTaskIds.length === 0) return;
+
+    const selectedTasks = secretTasks.filter(t => selectedSecretTaskIds.includes(t.id));
+    const count = selectedTasks.length;
+    if (count === 0) return;
+
+    const now = new Date();
+    const dd = String(now.getDate()).padStart(2, '0');
+    const mm = String(now.getMonth() + 1).padStart(2, '0');
+    const yyyy = now.getFullYear();
+    const todayFormatted = `${dd}/${mm}/${yyyy}`;
+
+    setSecretTasks(prev => sortTasksDeterministically(prev.map(t => {
+      if (selectedSecretTaskIds.includes(t.id)) {
+        return {
+          ...t,
+          trang_thai: 'Hoàn thành',
+          ngay_hoan_thanh: todayFormatted,
+          danh_gia: calculateEvaluation({ ...t, trang_thai: 'Hoàn thành', ngay_hoan_thanh: todayFormatted })
+        };
+      }
+      return t;
+    })));
+    setSelectedSecretTaskIds([]);
+    addToast('success', 'Hoàn thành hàng loạt', `Đã chuyển ${count} công việc VB Mật sang trạng thái "Hoàn thành" và lưu vào Google Sheets!`);
+    setIsSyncing(true);
+
+    try {
+      await Promise.all(selectedTasks.map(task => {
+        const updateData = {
+          ...task,
+          trang_thai: 'Hoàn thành',
+          ngay_hoan_thanh: todayFormatted
+        };
+        return fetch('/api/update', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({ type: 'secret_tasks', data: updateData })
+        });
+      }));
+      await refreshDataFromBackend(true);
+    } catch (e) {
+      console.error('Lỗi khi cập nhật hoàn thành hàng loạt VB Mật:', e);
+      addToast('danger', 'Lỗi kết nối Cloud', 'Không thể kết nối đến máy chủ Google Sheets!');
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
+  const handleRequestBulkDeleteSecret = () => {
+    if (isViewOnly || selectedSecretTaskIds.length === 0) return;
+    if (!isAdmin) {
+      const selectedTasks = secretTasks.filter(t => selectedSecretTaskIds.includes(t.id));
+      const hasCompleted = selectedTasks.some(t => t.trang_thai === 'Hoàn thành');
+      if (hasCompleted) {
+        addToast('danger', 'Từ chối truy cập', 'Danh sách đã chọn chứa công việc đã hoàn thành. Chỉ Admin mới có quyền xóa công việc đã hoàn thành!');
+        return;
+      }
+    }
+    setModals(prev => ({ ...prev, confirmBulkDeleteSecret: true }));
+  };
+
+  const handleConfirmBulkDeleteSecret = async () => {
+    if (isViewOnly || selectedSecretTaskIds.length === 0) return;
+    setModals(prev => ({ ...prev, confirmBulkDeleteSecret: false }));
+
+    let selectedTasks = secretTasks.filter(t => selectedSecretTaskIds.includes(t.id));
+    if (!isAdmin) {
+      selectedTasks = selectedTasks.filter(t => t.trang_thai !== 'Hoàn thành');
+    }
+    const count = selectedTasks.length;
+    if (count === 0) {
+      addToast('warning', 'Thông báo', 'Không có công việc VB Mật nào hợp lệ để xóa.');
+      return;
+    }
+
+    const previousTasks = [...secretTasks];
+    const idsToDelete = selectedTasks.map(t => t.id);
+
+    setSecretTasks(prev => sortTasksDeterministically(prev.filter(t => !idsToDelete.includes(t.id))));
+    setSelectedSecretTaskIds([]);
+    setIsSyncing(true);
+
+    try {
+      let failedCount = 0;
+      let lastErrorMessage = '';
+
+      // Xóa tuần tự theo thứ tự dòng giảm dần để tránh lệch chỉ số dòng trên sheet
+      const sortedForDelete = [...selectedTasks].sort((a, b) => (Number(b.excel_row) || 0) - (Number(a.excel_row) || 0));
+      for (const task of sortedForDelete) {
+        const res = await fetch('/api/delete', {
+          method: 'POST',
+          headers: { 'Content-Type': 'application/json; charset=utf-8' },
+          body: JSON.stringify({
+            type: 'secret_tasks',
+            id: task.id,
+            data: {
+              id: task.id,
+              excel_row: task.excel_row,
+              so_cong_van: task.so_cong_van,
+              ten_cong_viec: task.ten_cong_viec
+            },
+            userRole: user?.role,
+            userDepartment: user?.department
+          })
+        });
+        const resData = await res.json().catch(() => ({}));
+        if (!res.ok || resData.success === false) {
+          failedCount++;
+          lastErrorMessage = resData.error || 'Lỗi máy chủ';
+        }
+      }
+
+      if (failedCount > 0) {
+        addToast('warning', 'Cảnh báo xóa hàng loạt', `Đã xóa ${count - failedCount}/${count} công việc VB Mật. Lỗi: ${lastErrorMessage}`);
+      } else {
+        addToast('success', 'Đã xóa hàng loạt', `Đã xóa thành công ${count} công việc Văn bản mật khỏi Google Sheets!`);
+      }
+      await refreshDataFromBackend(true);
+    } catch (e) {
+      console.error('Lỗi khi xóa hàng loạt VB Mật:', e);
+      setSecretTasks(previousTasks);
+      addToast('danger', 'Lỗi kết nối Cloud', `Không thể kết nối đến máy chủ Google Sheets: ${e.message}`);
+      await refreshDataFromBackend(true);
+    } finally {
+      setIsSyncing(false);
+    }
+  };
+
   // Refresh Lucide icons whenever state changes
   useEffect(() => {
     const timer = setTimeout(() => {
@@ -1479,7 +1799,7 @@ function App() {
       }
     }, 50);
     return () => clearTimeout(timer);
-  }, [activeTab, user, modals, tasks, leadershipTasks, partyTasks, selectedTaskIds, selectedLeadershipTaskIds, selectedPartyTaskIds]);
+  }, [activeTab, user, modals, tasks, leadershipTasks, partyTasks, secretTasks, selectedTaskIds, selectedLeadershipTaskIds, selectedPartyTaskIds, selectedSecretTaskIds]);
 
   // If user is not logged in, show Login Screen
   if (!user) {
@@ -1570,6 +1890,24 @@ function App() {
               onConfirmDelete={(id) => setModals(prev => ({ ...prev, confirmDeleteParty: id }))}
               onBulkDelete={handleRequestBulkDeleteParty}
               onBulkComplete={handleBulkCompleteParty}
+              categories={categories}
+              isViewOnly={isViewOnly}
+              addToast={addToast}
+            />
+          )}
+          {hasSecretTasksAccess && activeTab === 'secret-tasks' && (
+            <SecretTasksView
+              tasks={secretTasks}
+              employees={employees}
+              user={user}
+              selectedTaskIds={selectedSecretTaskIds}
+              setSelectedTaskIds={setSelectedSecretTaskIds}
+              onOpenAddTask={() => setModals(prev => ({ ...prev, addSecretTask: true }))}
+              onOpenEditTask={(task) => setModals(prev => ({ ...prev, editSecretTask: task }))}
+              onOpenDetail={(task) => setModals(prev => ({ ...prev, secretTaskDetail: task }))}
+              onConfirmDelete={(id) => setModals(prev => ({ ...prev, confirmDeleteSecret: id }))}
+              onBulkDelete={handleRequestBulkDeleteSecret}
+              onBulkComplete={handleBulkCompleteSecret}
               categories={categories}
               isViewOnly={isViewOnly}
               addToast={addToast}
@@ -1782,6 +2120,54 @@ function App() {
         />
       )}
 
+      {/* Secret Document Task Modals (Quản lý VB Mật) */}
+      {hasSecretTasksAccess && modals.addSecretTask && !isViewOnly && (
+        <AddSecretTaskModal
+          categories={categories}
+          employees={employees}
+          onClose={() => setModals(prev => ({ ...prev, addSecretTask: false }))}
+          onSubmit={handleCreateSecretTask}
+        />
+      )}
+
+      {hasSecretTasksAccess && modals.editSecretTask && !isViewOnly && (
+        <EditSecretTaskModal
+          task={modals.editSecretTask}
+          categories={categories}
+          employees={employees}
+          onClose={() => setModals(prev => ({ ...prev, editSecretTask: null }))}
+          onSubmit={handleUpdateSecretTask}
+        />
+      )}
+
+      {hasSecretTasksAccess && modals.secretTaskDetail && (
+        <SecretTaskDetailModal
+          task={modals.secretTaskDetail}
+          isViewOnly={isViewOnly}
+          onClose={() => setModals(prev => ({ ...prev, secretTaskDetail: null }))}
+          onOpenEditTask={(t) => setModals(prev => ({ ...prev, secretTaskDetail: null, editSecretTask: t }))}
+          onOpenPrintSubmission={(t) => setModals(prev => ({ ...prev, secretTaskDetail: null, printSubmission: t }))}
+        />
+      )}
+
+      {hasSecretTasksAccess && modals.confirmDeleteSecret && !isViewOnly && (
+        <ConfirmModal
+          title="Xác nhận xóa Văn bản mật"
+          message="Bạn có chắc chắn muốn xóa công việc Văn bản mật này khỏi sheet Tasks_VanBanMat? Thao tác này không thể hoàn tác."
+          onClose={() => setModals(prev => ({ ...prev, confirmDeleteSecret: null }))}
+          onConfirm={() => handleDeleteSecretTask(modals.confirmDeleteSecret)}
+        />
+      )}
+
+      {hasSecretTasksAccess && modals.confirmBulkDeleteSecret && !isViewOnly && (
+        <ConfirmModal
+          title="Xác nhận xóa hàng loạt Văn bản mật"
+          message={`Bạn có chắc chắn muốn xóa ${selectedSecretTaskIds.length} công việc Văn bản mật đã chọn? Thao tác này sẽ xóa vĩnh viễn dữ liệu khỏi sheet Tasks_VanBanMat và không thể hoàn tác.`}
+          onClose={() => setModals(prev => ({ ...prev, confirmBulkDeleteSecret: false }))}
+          onConfirm={handleConfirmBulkDeleteSecret}
+        />
+      )}
+
       {modals.printSubmission && (
         <SubmissionPrintModal
           task={modals.printSubmission}
@@ -1838,6 +2224,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
     }
   }, [activeTab]);
 
+  const hasSecretAccess = canAccessSecretTasks(user);
   const menuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
     {
@@ -1849,6 +2236,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
     },
     { id: 'tasks', label: 'Quản lý công việc', icon: 'check-square' },
     { id: 'party-tasks', label: 'Quản lý Công việc Đảng', icon: 'flag' },
+    ...(hasSecretAccess ? [{ id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' }] : []),
     { id: 'leadership-tasks', label: 'Lãnh đạo giao việc', icon: 'badge-check' },
     { id: 'leadership-reports', label: 'Báo cáo Lãnh đạo giao', icon: 'file-bar-chart-2' },
     { id: 'kpi', label: 'Đánh giá công việc', icon: 'award' },
@@ -2140,6 +2528,7 @@ function Topbar({ user, activeTab, setActiveTab, onOpenMobileDrawer, onLogout, d
       case 'dashboard': return 'Dashboard';
       case 'tasks': return 'Quản lý công việc';
       case 'party-tasks': return 'Quản lý Công việc Đảng';
+      case 'secret-tasks': return 'Quản lý VB Mật';
       case 'leadership-tasks': return 'Lãnh đạo giao việc';
       case 'leadership-reports': return 'Báo cáo Lãnh đạo giao việc';
       case 'employees': return 'Nhân viên';
@@ -2416,6 +2805,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
     }
   }, [activeTab]);
 
+  const hasSecretAccess = canAccessSecretTasks(user);
   const menuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
     {
@@ -2427,6 +2817,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
     },
     { id: 'tasks', label: 'Quản lý công việc', icon: 'check-square' },
     { id: 'party-tasks', label: 'Quản lý Công việc Đảng', icon: 'flag' },
+    ...(hasSecretAccess ? [{ id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' }] : []),
     { id: 'leadership-tasks', label: 'Lãnh đạo giao việc', icon: 'badge-check' },
     { id: 'leadership-reports', label: 'Báo cáo Lãnh đạo giao', icon: 'file-bar-chart-2' },
     { id: 'kpi', label: 'Đánh giá công việc', icon: 'award' },
@@ -4075,7 +4466,7 @@ function TasksView({
                 <th className="w-10 text-center px-1">STT</th>
                 <th className="w-28 text-left px-2 break-words">Số công văn</th>
                 <th className="text-left px-2 min-w-[200px]">Tên công việc</th>
-                <th className="w-32 text-left px-2 break-words">Người phụ trách</th>
+                <th className="w-32 text-left px-2 break-words">Phòng ban / Phụ trách</th>
                 <th className="w-36 text-left px-2 break-words">Đơn vị / Người phối hợp</th>
                 <th className="w-24 text-center px-1.5 whitespace-nowrap">Deadline</th>
                 <th className="w-28 text-center px-1.5 whitespace-nowrap">Ngày hoàn thành</th>
@@ -13417,6 +13808,1542 @@ function PartyTaskDetailModal({ task, isViewOnly, onClose, onOpenEditTask, onOpe
           {task.ket_qua && (
             <div>
               <h4 className="text-xs font-bold text-slate-700 uppercase mb-1.5">Kết quả (Sản phẩm, Văn bản ban hành)</h4>
+              <p className="text-sm text-emerald-800 bg-emerald-50/70 p-3 rounded-xl border border-emerald-200">{task.ket_qua}</p>
+            </div>
+          )}
+
+          {task.ghi_chu && (
+            <div>
+              <h4 className="text-xs font-bold text-slate-700 uppercase mb-1.5">Ghi chú</h4>
+              <p className="text-sm text-slate-600 bg-slate-50 p-3 rounded-xl border border-slate-200">{task.ghi_chu}</p>
+            </div>
+          )}
+        </div>
+
+        <div className="modal-footer flex items-center justify-between">
+          {onOpenPrintSubmission && (
+            <button
+              type="button"
+              onClick={() => onOpenPrintSubmission(task)}
+              className="btn-secondary text-xs text-blue-700 border-blue-200 bg-blue-50/80 hover:bg-blue-100 font-semibold inline-flex items-center gap-1.5 shadow-2xs"
+            >
+              <i data-lucide="file-text" className="w-4 h-4"></i> In phiếu trình
+            </button>
+          )}
+          <div className="flex items-center gap-2">
+            <button type="button" onClick={onClose} className="btn-secondary text-xs">
+              Đóng
+            </button>
+            {!isViewOnly && (
+              <button type="button" onClick={() => onOpenEditTask(task)} className="btn-primary text-xs">
+                <i data-lucide="edit-3" className="w-4 h-4"></i> Chỉnh sửa thông tin
+              </button>
+            )}
+          </div>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------
+// SECRET DOCUMENT TASKS MODULE (QUẢN LÝ VB MẬT - SHEET Tasks_VanBanMat)
+// ----------------------------------------------------------------------
+function SecretLevelBadge({ level }) {
+  const val = String(level || '').trim();
+  if (!val) return <span className="text-[11px] text-slate-400">--</span>;
+  const lower = val.toLowerCase();
+  if (lower.includes('tuyệt mật')) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-rose-700 bg-rose-50 border border-rose-200 px-2 py-0.5 rounded-md whitespace-nowrap">
+        <i data-lucide="shield-alert" className="w-3 h-3 shrink-0"></i>
+        <span>{val}</span>
+      </span>
+    );
+  }
+  if (lower.includes('tối mật')) {
+    return (
+      <span className="inline-flex items-center gap-1 text-[11px] font-bold text-amber-800 bg-amber-50 border border-amber-200 px-2 py-0.5 rounded-md whitespace-nowrap">
+        <i data-lucide="lock" className="w-3 h-3 shrink-0"></i>
+        <span>{val}</span>
+      </span>
+    );
+  }
+  return (
+    <span className="inline-flex items-center gap-1 text-[11px] font-semibold text-purple-700 bg-purple-50 border border-purple-200 px-2 py-0.5 rounded-md whitespace-nowrap">
+      <i data-lucide="lock" className="w-3 h-3 shrink-0"></i>
+      <span>{val}</span>
+    </span>
+  );
+}
+
+function SecretTasksView({
+  tasks,
+  employees,
+  user,
+  selectedTaskIds,
+  setSelectedTaskIds,
+  onOpenAddTask,
+  onOpenEditTask,
+  onOpenDetail,
+  onConfirmDelete,
+  onBulkDelete,
+  onBulkComplete,
+  categories,
+  isViewOnly,
+  addToast
+}) {
+  const isAdmin = user?.role === 'ADMIN';
+
+  // Nguồn dữ liệu Mức độ mật lấy trực tiếp từ Cột S của sheet Settings (categories.secretLevels)
+  const secretLevelList = useMemo(() => {
+    const colSList = (categories?.secretLevels && Array.isArray(categories.secretLevels))
+      ? categories.secretLevels.map(s => String(s || '').trim()).filter(Boolean)
+      : [];
+    const fromTasks = (tasks || []).map(t => String(t.muc_do || '').trim()).filter(Boolean);
+    const merged = Array.from(new Set([...colSList, ...fromTasks]));
+    if (merged.length > 0) return merged;
+    return ['Mật', 'Tối mật', 'Tuyệt mật'];
+  }, [categories, tasks]);
+
+  // Danh sách công chức đang làm việc để lọc theo Người phụ trách
+  const activeEmployees = useMemo(() => {
+    const allEmps = (employees && Array.isArray(employees) && employees.length > 0) ? employees : (window.INITIAL_EMPLOYEES || []);
+    return allEmps.filter(emp => isEmployeeActive(emp));
+  }, [employees]);
+
+  const [draftFilters, setDraftFilters] = useState({
+    taskName: '',
+    docNo: '',
+    secretLevel: '',
+    assignee: '',
+    status: '',
+    rating: '',
+    fromDate: '',
+    toDate: ''
+  });
+
+  const [activeFilters, setActiveFilters] = useState({
+    taskName: '',
+    docNo: '',
+    secretLevel: '',
+    assignee: '',
+    status: '',
+    rating: '',
+    fromDate: '',
+    toDate: ''
+  });
+
+  const [currentPage, setCurrentPage] = useState(1);
+  const [pageSize, setPageSize] = useState(10);
+  const [sortField, setSortField] = useState('id');
+  const [sortOrder, setSortOrder] = useState('desc');
+
+  const handleSearch = () => {
+    setActiveFilters({ ...draftFilters });
+    setCurrentPage(1);
+  };
+
+  const handleReset = () => {
+    const emptyFilters = {
+      taskName: '',
+      docNo: '',
+      secretLevel: '',
+      assignee: '',
+      status: '',
+      rating: '',
+      fromDate: '',
+      toDate: ''
+    };
+    setDraftFilters(emptyFilters);
+    setActiveFilters(emptyFilters);
+    setCurrentPage(1);
+  };
+
+  const filteredTasks = useMemo(() => {
+    return (tasks || []).filter(task => {
+      // 1. Tên công việc / Mô tả / Nơi ban hành / Phòng ban
+      if (activeFilters.taskName && activeFilters.taskName.trim() !== '') {
+        const q = activeFilters.taskName.trim().toLowerCase();
+        const matchName = task.ten_cong_viec && task.ten_cong_viec.toLowerCase().includes(q);
+        const matchDesc = task.mo_ta && task.mo_ta.toLowerCase().includes(q);
+        const matchAgency = task.noi_ban_hanh && task.noi_ban_hanh.toLowerCase().includes(q);
+        const matchDept = task.phong_ban && task.phong_ban.toLowerCase().includes(q);
+        if (!matchName && !matchDesc && !matchAgency && !matchDept) return false;
+      }
+
+      // 2. Số công văn
+      if (activeFilters.docNo && activeFilters.docNo.trim() !== '') {
+        const q = activeFilters.docNo.trim().toLowerCase();
+        if (!task.so_cong_van || !task.so_cong_van.toLowerCase().includes(q)) return false;
+      }
+
+      // 3. Mức độ mật
+      if (activeFilters.secretLevel && activeFilters.secretLevel.trim() !== '') {
+        const targetLvl = activeFilters.secretLevel.trim().toLowerCase();
+        const taskLvl = (task.muc_do || '').trim().toLowerCase();
+        if (taskLvl !== targetLvl) return false;
+      }
+
+      // 4. Người phụ trách
+      if (activeFilters.assignee && activeFilters.assignee.trim() !== '') {
+        if ((task.nguoi_phu_trach || '').trim() !== activeFilters.assignee.trim()) return false;
+      }
+
+      // 5. Từ ngày -> Đến ngày (task.ngay_tao)
+      const fromTime = activeFilters.fromDate ? parseDateToTimestamp(activeFilters.fromDate) : 0;
+      const toTime = activeFilters.toDate ? parseDateToTimestamp(activeFilters.toDate) : 0;
+      if (fromTime > 0 || toTime > 0) {
+        const taskTime = parseDateToTimestamp(task.ngay_tao);
+        if (taskTime === 0) return false;
+        if (fromTime > 0 && taskTime < fromTime) return false;
+        if (toTime > 0 && taskTime > (toTime + 86400000 - 1)) return false;
+      }
+
+      // 6. Trạng thái
+      if (activeFilters.status && task.trang_thai !== activeFilters.status) {
+        return false;
+      }
+
+      // 7. Đánh giá
+      if (activeFilters.rating && activeFilters.rating.trim() !== '') {
+        const evalVal = calculateEvaluation(task);
+        if (evalVal !== activeFilters.rating.trim()) return false;
+      }
+
+      return true;
+    }).sort((a, b) => {
+      let aVal = a[sortField];
+      let bVal = b[sortField];
+
+      if (sortField === 'ngay_tao' || sortField === 'deadline' || sortField === 'ngay_hoan_thanh') {
+        const timeA = parseDateToTimestamp(aVal);
+        const timeB = parseDateToTimestamp(bVal);
+        if (timeA !== timeB) {
+          return sortOrder === 'asc' ? timeA - timeB : timeB - timeA;
+        }
+      } else {
+        if (aVal === undefined || aVal === null) aVal = '';
+        if (bVal === undefined || bVal === null) bVal = '';
+
+        if (aVal !== bVal) {
+          if (typeof aVal === 'number' && typeof bVal === 'number') {
+            return sortOrder === 'asc' ? aVal - bVal : bVal - aVal;
+          }
+          const comp = String(aVal).localeCompare(String(bVal), 'vi', { numeric: true });
+          if (comp !== 0) {
+            return sortOrder === 'asc' ? comp : -comp;
+          }
+        }
+      }
+
+      const aId = Number(a.id) || 0;
+      const bId = Number(b.id) || 0;
+      return sortOrder === 'asc' ? aId - bId : bId - aId;
+    });
+  }, [tasks, activeFilters, sortField, sortOrder]);
+
+  const totalPages = Math.ceil(filteredTasks.length / pageSize) || 1;
+  const paginatedTasks = filteredTasks.slice((currentPage - 1) * pageSize, currentPage * pageSize);
+
+  const toggleSelectAll = (e) => {
+    if (e.target.checked) {
+      setSelectedTaskIds(paginatedTasks.map(t => t.id));
+    } else {
+      setSelectedTaskIds([]);
+    }
+  };
+
+  const toggleSelectTask = (id) => {
+    setSelectedTaskIds(prev => prev.includes(id) ? prev.filter(i => i !== id) : [...prev, id]);
+  };
+
+  const handleExportExcel = async () => {
+    if (!filteredTasks || filteredTasks.length === 0) {
+      if (addToast) addToast('warning', 'Không có dữ liệu', 'Không có công việc VB Mật nào khớp với bộ lọc hiện tại để xuất Excel!');
+      return;
+    }
+
+    try {
+      if (window.XLSX) {
+        // Xuất đúng thứ tự 17 cột từ Cột A đến Cột Q của sheet Tasks_VanBanMat
+        const excelRows = filteredTasks.map((task) => ({
+          'Nơi ban hành': task.noi_ban_hanh || '',
+          'Số công văn': task.so_cong_van || '',
+          'Tên công việc': task.ten_cong_viec || '',
+          'Mô tả': task.mo_ta || '',
+          'Người phụ trách': task.nguoi_phu_trach || '',
+          'Ngày tạo': formatDate(task.ngay_tao) !== '--' ? formatDate(task.ngay_tao) : '',
+          'Deadline': formatDate(task.deadline) !== '--' ? formatDate(task.deadline) : '',
+          'Ngày hoàn thành': formatDate(task.ngay_hoan_thanh) !== '--' ? formatDate(task.ngay_hoan_thanh) : '',
+          'Trạng thái': task.trang_thai || '',
+          'Kết quả': task.ket_qua || '',
+          'Ghi chú': task.ghi_chu || '',
+          'Số ngày còn lại': task.so_ngay_con_lai || '',
+          'Số ngày trễ': task.so_ngay_tre || '',
+          'Đánh giá': calculateEvaluation(task) || task.danh_gia || '',
+          'Đơn vị/Người phối hợp': task.don_vi_phoi_hop || '',
+          'Mức độ': task.muc_do || '',
+          'Phòng ban': task.phong_ban || ''
+        }));
+
+        const worksheet = window.XLSX.utils.json_to_sheet(excelRows);
+        worksheet['!cols'] = [
+          { wch: 24 }, // A: Nơi ban hành
+          { wch: 20 }, // B: Số công văn
+          { wch: 45 }, // C: Tên công việc
+          { wch: 35 }, // D: Mô tả
+          { wch: 22 }, // E: Người phụ trách
+          { wch: 14 }, // F: Ngày tạo
+          { wch: 14 }, // G: Deadline
+          { wch: 16 }, // H: Ngày hoàn thành
+          { wch: 16 }, // I: Trạng thái
+          { wch: 30 }, // J: Kết quả
+          { wch: 25 }, // K: Ghi chú
+          { wch: 15 }, // L: Số ngày còn lại
+          { wch: 14 }, // M: Số ngày trễ
+          { wch: 16 }, // N: Đánh giá
+          { wch: 25 }, // O: Đơn vị/Người phối hợp
+          { wch: 16 }, // P: Mức độ
+          { wch: 22 }  // Q: Phòng ban
+        ];
+
+        const workbook = window.XLSX.utils.book_new();
+        window.XLSX.utils.book_append_sheet(workbook, worksheet, 'Tasks_VanBanMat');
+        const now = new Date();
+        const dateStr = `${now.getFullYear()}${String(now.getMonth() + 1).padStart(2, '0')}${String(now.getDate()).padStart(2, '0')}`;
+        const filename = `Danh_sach_VB_Mat_${dateStr}.xlsx`;
+        window.XLSX.writeFile(workbook, filename);
+        if (addToast) addToast('success', 'Xuất Excel thành công', `Đã tải xuống ${filteredTasks.length} công việc VB Mật ra tệp ${filename}!`);
+        return;
+      }
+
+      const res = await fetch('/api/export-excel', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json' },
+        body: JSON.stringify({ type: 'secret_tasks', tasks: filteredTasks })
+      });
+      if (!res.ok) throw new Error(`HTTP error ${res.status}`);
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      a.download = 'Danh_sach_VB_Mat.xlsx';
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      a.remove();
+      if (addToast) addToast('success', 'Xuất Excel thành công', `Đã tải xuống file Excel cho ${filteredTasks.length} công việc VB Mật!`);
+    } catch (e) {
+      console.error('Export Excel error:', e);
+      if (addToast) addToast('danger', 'Lỗi xuất Excel', 'Không thể tạo file Excel. Vui lòng thử lại!');
+    }
+  };
+
+  return (
+    <div className="space-y-2">
+      {/* Filter Toolbar */}
+      <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-3">
+        {/* ROW 1: Tên CV, Số CV, Mức độ mật, Người phụ trách, Actions (Tìm kiếm, Đặt lại) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 items-end">
+          {/* Col 1: Tên công việc */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1 flex items-center gap-1">
+              <i data-lucide="lock" className="w-3.5 h-3.5 text-rose-600"></i>
+              <span>Tên công việc VB Mật</span>
+            </label>
+            <input
+              type="text"
+              placeholder="Nhập tên công việc, nơi ban hành..."
+              value={draftFilters.taskName}
+              onChange={e => setDraftFilters({ ...draftFilters, taskName: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Enter') handleSearch(); }}
+              className="form-input w-full"
+            />
+          </div>
+
+          {/* Col 2: Số công văn */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Số công văn</label>
+            <input
+              type="text"
+              placeholder="Nhập số công văn mật..."
+              value={draftFilters.docNo}
+              onChange={e => setDraftFilters({ ...draftFilters, docNo: e.target.value })}
+              onKeyDown={e => { if (e.key === 'Enter') handleSearch(); }}
+              className="form-input w-full"
+            />
+          </div>
+
+          {/* Col 3: Mức độ mật */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Mức độ mật</label>
+            <select
+              value={draftFilters.secretLevel}
+              onChange={e => setDraftFilters({ ...draftFilters, secretLevel: e.target.value })}
+              className="form-select w-full"
+            >
+              <option value="">-- Tất cả mức độ --</option>
+              {secretLevelList.map(lvl => (
+                <option key={lvl} value={lvl}>{lvl}</option>
+              ))}
+            </select>
+          </div>
+
+          {/* Col 4: Người phụ trách */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Người phụ trách</label>
+            <SearchableSelect
+              options={[
+                { value: '', label: '-- Tất cả --' },
+                ...(activeEmployees?.map(e => ({
+                  value: e.ho_ten,
+                  label: e.ho_ten,
+                  subtext: e.chuc_vu ? `${e.chuc_vu} - ${e.phong_ban || ''}` : e.phong_ban
+                })) || [])
+              ]}
+              value={draftFilters.assignee}
+              onChange={val => setDraftFilters({ ...draftFilters, assignee: val })}
+              placeholder="-- Tất cả --"
+              required={false}
+            />
+          </div>
+
+          {/* Col 5: Row 1 Actions (Tìm kiếm & Đặt lại) */}
+          <div className="flex items-center gap-2 w-full">
+            <button
+              onClick={handleSearch}
+              className="flex-1 btn-primary text-xs h-[38px] font-semibold whitespace-nowrap shadow-xs justify-center"
+              title="Thực hiện tìm kiếm"
+            >
+              <i data-lucide="search" className="w-3.5 h-3.5"></i> Tìm kiếm
+            </button>
+            <button
+              onClick={handleReset}
+              className="flex-1 btn-secondary text-xs h-[38px] font-medium text-slate-600 whitespace-nowrap justify-center"
+              title="Đặt lại bộ lọc"
+            >
+              <i data-lucide="rotate-ccw" className="w-3.5 h-3.5"></i> Đặt lại
+            </button>
+          </div>
+        </div>
+
+        {/* ROW 2: Trạng thái, Đánh giá, Từ ngày, Đến ngày & Actions (Thêm mới, Xuất Excel) */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 items-end pt-1 border-t border-slate-100">
+          {/* Col 1: Trạng thái */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Trạng thái</label>
+            <select
+              value={draftFilters.status}
+              onChange={e => setDraftFilters({ ...draftFilters, status: e.target.value })}
+              className="form-select w-full"
+            >
+              <option value="">-- Tất cả --</option>
+              <option value="Đang thực hiện">Đang thực hiện</option>
+              <option value="Hoàn thành">Hoàn thành</option>
+              <option value="Quá hạn">Quá hạn</option>
+              <option value="Tạm dừng">Tạm dừng</option>
+              <option value="Hủy">Hủy</option>
+            </select>
+          </div>
+
+          {/* Col 2: Đánh giá */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Đánh giá</label>
+            <select
+              value={draftFilters.rating}
+              onChange={e => setDraftFilters({ ...draftFilters, rating: e.target.value })}
+              className="form-select w-full"
+            >
+              <option value="">-- Tất cả --</option>
+              <option value="Trước hạn">Trước hạn</option>
+              <option value="Đúng hạn">Đúng hạn</option>
+              <option value="Đến hạn">Đến hạn</option>
+              <option value="Trễ hạn">Trễ hạn</option>
+            </select>
+          </div>
+
+          {/* Col 3: Từ ngày */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Từ ngày</label>
+            <DateInput
+              value={draftFilters.fromDate}
+              onChange={val => setDraftFilters({ ...draftFilters, fromDate: val })}
+              placeholder="dd/mm/yyyy"
+            />
+          </div>
+
+          {/* Col 4: Đến ngày */}
+          <div>
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Đến ngày</label>
+            <DateInput
+              value={draftFilters.toDate}
+              onChange={val => setDraftFilters({ ...draftFilters, toDate: val })}
+              placeholder="dd/mm/yyyy"
+            />
+          </div>
+
+          {/* Col 5: Actions (Thêm mới & Xuất Excel) */}
+          <div className="flex items-center gap-2 w-full">
+            {!isViewOnly ? (
+              <button onClick={onOpenAddTask} className="flex-1 btn-primary text-xs h-[38px] font-semibold shadow-xs justify-center">
+                <i data-lucide="plus" className="w-3.5 h-3.5"></i> Thêm mới
+              </button>
+            ) : (
+              <div className="flex-1"></div>
+            )}
+            <button onClick={handleExportExcel} className="flex-1 btn-success text-xs h-[38px] font-semibold shadow-xs justify-center hover:bg-emerald-700 transition-colors" title="Xuất danh sách VB Mật ra file Excel (.xlsx)">
+              <i data-lucide="file-spreadsheet" className="w-3.5 h-3.5"></i> Xuất Excel
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* Bulk Actions Bar */}
+      {selectedTaskIds.length > 0 && !isViewOnly && (
+        <div className="bg-blue-50 border border-blue-200 rounded-xl p-3 flex items-center justify-between animate-fadeIn">
+          <span className="text-xs font-semibold text-blue-800">
+            Đã chọn <strong className="text-blue-900">{selectedTaskIds.length}</strong> công việc Văn bản mật
+          </span>
+          <div className="flex items-center gap-2">
+            <button onClick={onBulkComplete} className="btn-success h-8 text-xs">
+              <i data-lucide="check-circle" className="w-3.5 h-3.5"></i> Hoàn thành
+            </button>
+            <button onClick={onBulkDelete} className="btn-secondary h-8 text-xs text-rose-600 border-rose-200 hover:bg-rose-50">
+              <i data-lucide="trash-2" className="w-3.5 h-3.5"></i> Xóa
+            </button>
+          </div>
+        </div>
+      )}
+
+      {/* DESKTOP TABLE VIEW */}
+      <div className="hidden md:block bg-white rounded-xl border border-slate-200 shadow-xs overflow-hidden">
+        <div className="overflow-x-auto custom-scrollbar">
+          <table className="custom-table w-full min-w-[1100px]">
+            <thead>
+              <tr>
+                {!isViewOnly && (
+                  <th className="w-9 text-center px-1">
+                    <input
+                      type="checkbox"
+                      checked={selectedTaskIds.length > 0 && selectedTaskIds.length === paginatedTasks.length}
+                      onChange={toggleSelectAll}
+                      className="rounded border-slate-300 text-blue-600"
+                    />
+                  </th>
+                )}
+                <th className="w-10 text-center px-1">STT</th>
+                <th className="w-32 text-left px-2 break-words">Số công văn / Nơi ban hành</th>
+                <th className="w-24 text-center px-1.5 whitespace-nowrap">Mức độ mật</th>
+                <th className="text-left px-2 min-w-[200px]">Tên công việc</th>
+                <th className="w-32 text-left px-2 break-words">Phòng ban / Phụ trách</th>
+                <th className="w-32 text-left px-2 break-words">Đơn vị / Người phối hợp</th>
+                <th className="w-24 text-center px-1.5 whitespace-nowrap">Deadline</th>
+                <th className="w-28 text-center px-1.5 whitespace-nowrap">Ngày hoàn thành</th>
+                <th className="w-28 text-center px-1.5 whitespace-nowrap">Trạng thái</th>
+                <th className="w-24 text-center px-1.5 whitespace-nowrap">Đánh giá</th>
+                <th className="w-24 text-center px-1">Thao tác</th>
+              </tr>
+            </thead>
+            <tbody>
+              {paginatedTasks.length === 0 ? (
+                <tr>
+                  <td colSpan={isViewOnly ? 11 : 12} className="py-12 text-center text-slate-400 text-sm">
+                    <div className="flex flex-col items-center justify-center gap-2">
+                      <i data-lucide="lock" className="w-8 h-8 text-slate-300"></i>
+                      <span>Chưa có dữ liệu Văn bản mật phù hợp với bộ lọc</span>
+                    </div>
+                  </td>
+                </tr>
+              ) : (
+                paginatedTasks.map((task, idx) => (
+                  <tr key={task.id || idx} className={selectedTaskIds.includes(task.id) ? 'bg-blue-50/50' : ''}>
+                    {!isViewOnly && (
+                      <td className="text-center px-1">
+                        <input
+                          type="checkbox"
+                          checked={selectedTaskIds.includes(task.id)}
+                          onChange={() => toggleSelectTask(task.id)}
+                          className="rounded border-slate-300 text-blue-600"
+                        />
+                      </td>
+                    )}
+                    <td className="text-slate-400 font-mono text-[11px] text-center px-1">{(currentPage - 1) * pageSize + idx + 1}</td>
+                    <td className="align-top text-xs px-2 py-2 w-32">
+                      <div
+                        className={`font-bold cursor-pointer hover:underline leading-tight break-words ${
+                          isTaskOverdue(task) ? 'text-rose-600 font-extrabold' : 'text-blue-600'
+                        }`}
+                        onClick={() => onOpenDetail(task)}
+                        title={task.so_cong_van}
+                      >
+                        {task.so_cong_van || '--'}
+                      </div>
+                      <div className="text-[11px] text-slate-500 font-normal mt-0.5 truncate" title={task.noi_ban_hanh}>
+                        {task.noi_ban_hanh || '--'}
+                      </div>
+                    </td>
+                    <td className="align-top text-center py-2 px-1.5 w-24 whitespace-nowrap">
+                      <SecretLevelBadge level={task.muc_do} />
+                    </td>
+                    <td className="align-top py-2 px-2 text-xs font-medium text-slate-900 cursor-pointer hover:text-blue-600 min-w-[200px]" onClick={() => onOpenDetail(task)}>
+                      <div className="line-clamp-2 leading-snug" title={task.ten_cong_viec}>
+                        {task.ten_cong_viec}
+                      </div>
+                      {task.mo_ta && (
+                        <div className="text-[11px] text-slate-400 line-clamp-1 mt-0.5" title={task.mo_ta}>
+                          {task.mo_ta}
+                        </div>
+                      )}
+                      {task.ket_qua && (
+                        <div className="text-[10px] text-emerald-700 bg-emerald-50 border border-emerald-200/60 px-1.5 py-0.5 rounded mt-1 inline-block line-clamp-1" title={`Kết quả: ${task.ket_qua}`}>
+                          KQ: {task.ket_qua}
+                        </div>
+                      )}
+                    </td>
+                    <td className="align-top text-xs px-2 py-2 w-32">
+                      {task.phong_ban && (
+                        <div className="text-[10px] text-slate-400 font-normal truncate" title={task.phong_ban}>
+                          {task.phong_ban}
+                        </div>
+                      )}
+                      <div className="font-bold text-slate-800 text-xs mt-0.5 truncate" title={task.nguoi_phu_trach}>
+                        {task.nguoi_phu_trach || 'Chưa phân công'}
+                      </div>
+                    </td>
+                    <td className="align-top text-xs px-2 py-2 w-32">
+                      <div className="text-xs font-medium text-slate-700 leading-tight line-clamp-2" title={task.don_vi_phoi_hop || ''}>
+                        {task.don_vi_phoi_hop && task.don_vi_phoi_hop !== '--' ? task.don_vi_phoi_hop : ''}
+                      </div>
+                    </td>
+                    <td className="text-xs font-medium text-slate-800 align-top text-center py-2 px-1.5 w-24 whitespace-nowrap">{formatDate(task.deadline) !== '--' ? formatDate(task.deadline) : ''}</td>
+                    <td className="text-xs font-medium text-slate-800 align-top text-center py-2 px-1.5 w-28 whitespace-nowrap">{formatDate(task.ngay_hoan_thanh) !== '--' ? formatDate(task.ngay_hoan_thanh) : ''}</td>
+                    <td className="align-top text-center py-2 px-1.5 w-28 whitespace-nowrap"><StatusBadge status={task.trang_thai} /></td>
+                    <td className="align-top text-center py-2 px-1.5 w-24 whitespace-nowrap"><RatingBadge task={task} rating={calculateEvaluation(task)} /></td>
+                    <td className="align-top text-center py-2 px-1 w-24 whitespace-nowrap">
+                      <div className="flex items-center justify-center gap-1.5 opacity-100 visible">
+                        <button
+                          type="button"
+                          onClick={() => onOpenDetail(task)}
+                          className="p-1.5 rounded-lg text-slate-700 hover:text-blue-600 hover:bg-slate-200/80 bg-slate-100 border border-slate-200 transition-colors inline-flex items-center justify-center cursor-pointer shadow-2xs"
+                          title="Xem chi tiết"
+                        >
+                          <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                            <path d="M1 12s4-8 11-8 11 8 11 8-4 8-11 8-11-8-11-8z"></path>
+                            <circle cx="12" cy="12" r="3"></circle>
+                          </svg>
+                        </button>
+                        {!isViewOnly && (
+                          <>
+                            <button
+                              type="button"
+                              onClick={() => onOpenEditTask(task)}
+                              className="p-1.5 rounded-lg text-blue-600 hover:text-blue-700 hover:bg-blue-100/80 bg-blue-50 border border-blue-200/70 transition-colors inline-flex items-center justify-center cursor-pointer shadow-2xs"
+                              title="Chỉnh sửa thông tin VB Mật"
+                            >
+                              <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                <path d="M12 20h9"></path>
+                                <path d="M16.5 3.5a2.121 2.121 0 0 1 3 3L7 19l-4 1 1-4L16.5 3.5z"></path>
+                              </svg>
+                            </button>
+                            {canDeleteTask(task, isAdmin) ? (
+                              <button
+                                type="button"
+                                onClick={() => onConfirmDelete(task.id)}
+                                className="p-1.5 rounded-lg text-rose-600 hover:text-rose-700 hover:bg-rose-100/80 bg-rose-50 border border-rose-200/70 transition-colors inline-flex items-center justify-center cursor-pointer shadow-2xs"
+                                title="Xóa công việc VB Mật"
+                              >
+                                <svg className="w-3.5 h-3.5" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="3 6 5 6 21 6"></polyline>
+                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                                </svg>
+                              </button>
+                            ) : (
+                              <button
+                                type="button"
+                                disabled
+                                className="p-1.5 rounded-lg text-slate-300 bg-slate-100 border border-slate-200 cursor-not-allowed opacity-40 inline-flex items-center justify-center"
+                                title="Công việc đã hoàn thành: Chỉ Admin mới có quyền xóa"
+                              >
+                                <svg className="w-3.5 h-3.5 text-slate-400" fill="none" stroke="currentColor" viewBox="0 0 24 24" strokeWidth="2" strokeLinecap="round" strokeLinejoin="round">
+                                  <polyline points="3 6 5 6 21 6"></polyline>
+                                  <path d="M19 6v14a2 2 0 0 1-2 2H7a2 2 0 0 1-2-2V6m3 0V4a2 2 0 0 1 2-2h4a2 2 0 0 1 2 2v2"></path>
+                                </svg>
+                              </button>
+                            )}
+                          </>
+                        )}
+                      </div>
+                    </td>
+                  </tr>
+                ))
+              )}
+            </tbody>
+          </table>
+        </div>
+
+        {/* Pagination Footer */}
+        <div className="p-4 border-t border-slate-100 flex items-center justify-between text-xs text-slate-500">
+          <div className="flex items-center gap-2">
+            <span>Hiển thị</span>
+            <select value={pageSize} onChange={e => { setPageSize(Number(e.target.value)); setCurrentPage(1); }} className="form-select h-8 text-xs py-0">
+              <option value={10}>10 dòng</option>
+              <option value={25}>25 dòng</option>
+              <option value={50}>50 dòng</option>
+              <option value={100}>100 dòng</option>
+            </select>
+            <span>/ Tổng {filteredTasks.length} dòng</span>
+          </div>
+
+          <div className="flex items-center gap-1">
+            <button disabled={currentPage === 1} onClick={() => setCurrentPage(p => p - 1)} className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40">
+              <i data-lucide="chevron-left" className="w-4 h-4"></i>
+            </button>
+            <span className="px-3 py-1 font-semibold text-slate-700">Trang {currentPage} / {totalPages}</span>
+            <button disabled={currentPage === totalPages} onClick={() => setCurrentPage(p => p + 1)} className="p-1.5 rounded-lg border border-slate-200 hover:bg-slate-50 disabled:opacity-40">
+              <i data-lucide="chevron-right" className="w-4 h-4"></i>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* MOBILE CARD LIST VIEW */}
+      <div className="block md:hidden space-y-3">
+        {paginatedTasks.length === 0 ? (
+          <div className="bg-white rounded-xl border border-slate-200 p-8 text-center text-slate-400 text-sm">
+            Không tìm thấy công việc Văn bản mật nào
+          </div>
+        ) : (
+          paginatedTasks.map(task => (
+            <div key={task.id} className="bg-white rounded-xl border border-slate-200 p-4 shadow-xs space-y-3">
+              <div className="flex items-start justify-between gap-2">
+                <div className="flex items-center gap-1.5 flex-wrap">
+                  <span className={`text-xs font-bold px-2 py-0.5 rounded-md ${
+                    isTaskOverdue(task) ? 'text-rose-600 bg-rose-50 border border-rose-200' : 'text-blue-600 bg-blue-50'
+                  }`}>
+                    {task.so_cong_van}
+                  </span>
+                  <SecretLevelBadge level={task.muc_do} />
+                </div>
+                <StatusBadge status={task.trang_thai} />
+              </div>
+
+              <h4 onClick={() => onOpenDetail(task)} className="font-bold text-slate-900 text-sm leading-snug cursor-pointer active:text-blue-600">
+                {task.ten_cong_viec}
+              </h4>
+
+              <div className="grid grid-cols-2 gap-2 text-xs text-slate-500 pt-2 border-t border-slate-100">
+                <div>
+                  <span className="block text-[10px] text-slate-400 uppercase font-semibold">Phòng ban / Phụ trách</span>
+                  <span className="font-bold text-slate-800">{task.nguoi_phu_trach || 'Chưa phân công'}</span>
+                  {task.phong_ban && (
+                    <span className="block text-[10px] text-blue-600 font-medium mt-0.5 truncate">{task.phong_ban}</span>
+                  )}
+                  <span className="block text-[10px] text-slate-500 mt-0.5 truncate">{task.noi_ban_hanh || '--'}</span>
+                </div>
+                <div>
+                  <span className="block text-[10px] text-slate-400 uppercase font-semibold">
+                    {formatDate(task.ngay_hoan_thanh) !== '--' ? 'Deadline / Hoàn thành' : 'Deadline'}
+                  </span>
+                  <span className="font-mono text-slate-700">
+                    {formatDate(task.ngay_hoan_thanh) !== '--'
+                      ? `${formatDate(task.deadline)} (HT: ${formatDate(task.ngay_hoan_thanh)})`
+                      : formatDate(task.deadline)}
+                  </span>
+                </div>
+              </div>
+
+              <div className="flex items-center justify-between pt-1">
+                <RatingBadge task={task} rating={calculateEvaluation(task)} />
+                <div className="flex items-center gap-2">
+                  <button onClick={() => onOpenDetail(task)} className="btn-secondary h-8 px-2.5 text-xs">Chi tiết</button>
+                  {!isViewOnly && (
+                    <button onClick={() => onOpenEditTask(task)} className="btn-primary h-8 px-2.5 text-xs">Sửa</button>
+                  )}
+                </div>
+              </div>
+            </div>
+          ))
+        )}
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------
+// MODAL: THÊM MỚI VB MẬT (MỨC ĐỘ MẬT LẤY TỪ CỘT S SHEET SETTINGS)
+// ----------------------------------------------------------------------
+function AddSecretTaskModal({ categories, employees, onClose, onSubmit }) {
+  const agencyList = useMemo(() => {
+    const defaults = [
+      'UBND tỉnh',
+      'Sở Tài Chính',
+      'Sở Nông nghiệp và PTNT',
+      'Chi cục Thủy lợi',
+      'Sở Xây dựng',
+      'Văn phòng UBND',
+      'Sở Công Thương'
+    ];
+    const catList = categories?.agencies || [];
+    return Array.from(new Set([...defaults, ...catList]));
+  }, [categories]);
+
+  // Datasource Mức độ mật lấy trực tiếp từ Cột S của sheet Settings (categories.secretLevels)
+  const secretLevelList = useMemo(() => {
+    const colSList = (categories?.secretLevels && Array.isArray(categories.secretLevels))
+      ? categories.secretLevels.map(s => String(s || '').trim()).filter(Boolean)
+      : [];
+    if (colSList.length > 0) return Array.from(new Set(colSList));
+    return ['Mật', 'Tối mật', 'Tuyệt mật'];
+  }, [categories]);
+
+  // Datasource Phòng ban lấy trực tiếp từ Cột A của sheet Settings (categories.departments), loại bỏ dòng trống
+  const departmentList = useMemo(() => {
+    let list = [];
+    if (categories?.departments && Array.isArray(categories.departments) && categories.departments.length > 0) {
+      list = categories.departments;
+    } else {
+      list = window.INITIAL_CATEGORIES?.departments || ['Kinh tế', 'VH - XH', 'Văn phòng UBND', 'Trung tâm PVHCC', 'Trung tâm DVTH', 'Hội đồng nhân dân', 'Công an xã'];
+    }
+    return Array.from(new Set(list.map(d => String(d || '').trim()).filter(Boolean)));
+  }, [categories]);
+
+  const activeEmployees = useMemo(() => {
+    const allEmps = (employees && Array.isArray(employees) && employees.length > 0) ? employees : (window.INITIAL_EMPLOYEES || []);
+    return allEmps.filter(emp => isEmployeeActive(emp));
+  }, [employees]);
+
+  const [formData, setFormData] = useState(() => ({
+    noi_ban_hanh: agencyList[0] || 'UBND tỉnh',
+    so_cong_van: '',
+    ten_cong_viec: '',
+    mo_ta: '',
+    nguoi_phu_trach: '',
+    ngay_tao: formatDate(new Date()),
+    deadline: '',
+    ngay_hoan_thanh: '',
+    trang_thai: 'Đang thực hiện',
+    ket_qua: '',
+    ghi_chu: '',
+    don_vi_phoi_hop: '',
+    muc_do: secretLevelList[0] || 'Mật',
+    phong_ban: ''
+  }));
+
+  // Ưu tiên hiển thị công chức thuộc Phòng ban đã chọn lên đầu danh sách Người phụ trách
+  const sortedEmployees = useMemo(() => {
+    if (!formData.phong_ban || formData.phong_ban.trim() === '') return activeEmployees;
+    const deptLower = formData.phong_ban.trim().toLowerCase();
+    return [...activeEmployees].sort((a, b) => {
+      const aMatch = (a.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
+      const bMatch = (b.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
+      return aMatch - bMatch;
+    });
+  }, [activeEmployees, formData.phong_ban]);
+
+  useEffect(() => {
+    if (!formData.muc_do && secretLevelList.length > 0) {
+      setFormData(prev => ({ ...prev, muc_do: secretLevelList[0] }));
+    }
+  }, [secretLevelList]);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!formData.ten_cong_viec || !formData.so_cong_van) {
+      alert('Vui lòng điền đầy đủ Số công văn và Tên công việc!');
+      return;
+    }
+    if (!formData.muc_do || !formData.muc_do.trim()) {
+      alert('Vui lòng chọn Mức độ mật!');
+      return;
+    }
+    if (formData.trang_thai === 'Hoàn thành') {
+      if (!formData.ngay_hoan_thanh || !formData.ngay_hoan_thanh.trim()) {
+        alert('Khi chọn trạng thái "Hoàn thành", vui lòng nhập Ngày hoàn thành thực tế!');
+        return;
+      }
+      if (!formData.ket_qua || !formData.ket_qua.trim()) {
+        alert('Khi chọn trạng thái "Hoàn thành", vui lòng nhập Kết quả!');
+        return;
+      }
+    }
+    setIsSubmitting(true);
+    try {
+      await onSubmit(formData);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-content max-w-2xl max-h-[90vh] flex flex-col">
+        <div className="modal-header">
+          <div>
+            <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+              <i data-lucide="lock" className="w-4 h-4 text-rose-600"></i>
+              <span>Thêm mới Công việc VB Mật</span>
+            </h3>
+            <span className="text-xs font-medium text-slate-500 mt-0.5 block">Lưu trực tiếp vào Sheet Tasks_VanBanMat (Cột A - Q)</span>
+          </div>
+          <button onClick={onClose} disabled={isSubmitting} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100">
+            <i data-lucide="x" className="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
+          <div className="modal-body space-y-4 max-h-[70vh] overflow-y-auto p-4 md:p-6">
+            {/* Grid 1: Nơi ban hành & Số công văn */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Nơi ban hành *</label>
+                <SearchableSelect
+                  options={agencyList}
+                  value={formData.noi_ban_hanh}
+                  onChange={val => setFormData({ ...formData, noi_ban_hanh: val })}
+                  placeholder="Chọn hoặc tìm Nơi ban hành..."
+                  required={true}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Số công văn *</label>
+                <input
+                  type="text"
+                  placeholder="Ví dụ: 05/UBND-M"
+                  value={formData.so_cong_van}
+                  onChange={e => setFormData({ ...formData, so_cong_van: e.target.value })}
+                  className="form-input"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Grid 1.5: Mức độ mật (Cột S Settings) & Phòng ban (Cột A Settings) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <span className="flex items-center gap-1.5">
+                    <i data-lucide="shield-alert" className="w-3.5 h-3.5 text-rose-600"></i>
+                    <span>Mức độ mật *</span>
+                  </span>
+                </label>
+                <select
+                  value={formData.muc_do}
+                  onChange={e => setFormData({ ...formData, muc_do: e.target.value })}
+                  className="form-select font-semibold text-rose-700"
+                  required
+                >
+                  {secretLevelList.map(lvl => (
+                    <option key={lvl} value={lvl}>{lvl}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Phòng ban</label>
+                <select
+                  value={formData.phong_ban}
+                  onChange={e => setFormData({ ...formData, phong_ban: e.target.value })}
+                  className="form-select font-medium text-slate-800"
+                >
+                  <option value="">-- Chọn phòng ban --</option>
+                  {departmentList.map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Block 2: Tên công việc */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Tên công việc / Trích yếu *</label>
+              <textarea
+                rows={3}
+                placeholder="Nhập tên công việc hoặc nội dung trích yếu văn bản mật..."
+                value={formData.ten_cong_viec}
+                onChange={e => setFormData({ ...formData, ten_cong_viec: e.target.value })}
+                className="form-input h-auto py-2"
+                required
+              ></textarea>
+            </div>
+
+            {/* Block 3: Mô tả */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Mô tả</label>
+              <input
+                type="text"
+                placeholder="Mô tả tóm tắt nội dung nhiệm vụ..."
+                value={formData.mo_ta}
+                onChange={e => setFormData({ ...formData, mo_ta: e.target.value })}
+                className="form-input"
+              />
+            </div>
+
+            {/* Grid 2: Người phụ trách & Đơn vị/Người phối hợp */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Người phụ trách</label>
+                <SearchableSelect
+                  options={sortedEmployees?.map(emp => ({
+                    value: emp.ho_ten,
+                    label: emp.ho_ten,
+                    subtext: emp.chuc_vu ? `${emp.chuc_vu} - ${emp.phong_ban || ''}` : emp.phong_ban
+                  })) || []}
+                  value={formData.nguoi_phu_trach}
+                  onChange={val => setFormData({ ...formData, nguoi_phu_trach: val })}
+                  placeholder="-- Chọn hoặc tìm Người phụ trách --"
+                  required={false}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị/Người phối hợp</label>
+                <input
+                  type="text"
+                  placeholder="Ví dụ: Công an xã, Quân sự xã, Nguyễn Văn A..."
+                  value={formData.don_vi_phoi_hop}
+                  onChange={e => setFormData({ ...formData, don_vi_phoi_hop: e.target.value })}
+                  className="form-input"
+                />
+              </div>
+            </div>
+
+            {/* Grid 3: Ngày tạo & Deadline */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Ngày tạo</label>
+                <DateInput
+                  value={formData.ngay_tao}
+                  onChange={val => setFormData({ ...formData, ngay_tao: val })}
+                  placeholder="dd/mm/yyyy"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Deadline</label>
+                <DateInput
+                  value={formData.deadline}
+                  onChange={val => setFormData({ ...formData, deadline: val })}
+                  placeholder="dd/mm/yyyy"
+                />
+              </div>
+            </div>
+
+            {/* Grid 4: Trạng thái & Ngày hoàn thành */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Trạng thái</label>
+                <select
+                  value={formData.trang_thai}
+                  onChange={e => setFormData({ ...formData, trang_thai: e.target.value })}
+                  className="form-select"
+                >
+                  <option value="Đang thực hiện">Đang thực hiện</option>
+                  <option value="Hoàn thành">Hoàn thành</option>
+                  <option value="Quá hạn">Quá hạn</option>
+                  <option value="Tạm dừng">Tạm dừng</option>
+                  <option value="Hủy">Hủy</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Ngày hoàn thành {formData.trang_thai === 'Hoàn thành' ? '*' : ''}
+                </label>
+                <DateInput
+                  value={formData.ngay_hoan_thanh}
+                  onChange={val => setFormData({ ...formData, ngay_hoan_thanh: val })}
+                  placeholder="dd/mm/yyyy"
+                />
+              </div>
+            </div>
+
+            {/* Block 5: Kết quả */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Kết quả {formData.trang_thai === 'Hoàn thành' ? '*' : ''}
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Nhập sản phẩm hoặc kết quả xử lý ban hành..."
+                value={formData.ket_qua}
+                onChange={e => setFormData({ ...formData, ket_qua: e.target.value })}
+                className="form-input h-auto py-2"
+              ></textarea>
+            </div>
+
+            {/* Block 6: Ghi chú */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Ghi chú</label>
+              <input
+                type="text"
+                placeholder="Ghi chú thêm (nếu có)..."
+                value={formData.ghi_chu}
+                onChange={e => setFormData({ ...formData, ghi_chu: e.target.value })}
+                className="form-input"
+              />
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button type="button" onClick={onClose} disabled={isSubmitting} className="btn-secondary">Hủy</button>
+            <button type="submit" disabled={isSubmitting} className="btn-primary inline-flex items-center gap-1.5 min-w-[140px] justify-center">
+              {isSubmitting ? (
+                <>
+                  <Spinner className="w-4 h-4 text-white" />
+                  <span>Đang lưu...</span>
+                </>
+              ) : (
+                <>
+                  <i data-lucide="check" className="w-4 h-4"></i>
+                  <span>Lưu công việc</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------
+// MODAL: CHỈNH SỬA VB MẬT (MỨC ĐỘ MẬT LẤY TỪ CỘT S SHEET SETTINGS)
+// ----------------------------------------------------------------------
+function EditSecretTaskModal({ task, categories, employees, onClose, onSubmit }) {
+  const agencyList = useMemo(() => {
+    const defaults = [
+      'UBND tỉnh',
+      'Sở Tài Chính',
+      'Sở Nông nghiệp và PTNT',
+      'Chi cục Thủy lợi',
+      'Sở Xây dựng',
+      'Văn phòng UBND',
+      'Sở Công Thương'
+    ];
+    const catList = categories?.agencies || [];
+    const set = new Set([...defaults, ...catList]);
+    if (task.noi_ban_hanh && task.noi_ban_hanh.trim() !== '') {
+      set.add(task.noi_ban_hanh.trim());
+    }
+    return Array.from(set);
+  }, [categories, task]);
+
+  // Datasource Mức độ mật lấy trực tiếp từ Cột S của sheet Settings (categories.secretLevels)
+  const secretLevelList = useMemo(() => {
+    const colSList = (categories?.secretLevels && Array.isArray(categories.secretLevels))
+      ? categories.secretLevels.map(s => String(s || '').trim()).filter(Boolean)
+      : [];
+    const defaults = colSList.length > 0 ? colSList : ['Mật', 'Tối mật', 'Tuyệt mật'];
+    const set = new Set(defaults);
+    if (task.muc_do && task.muc_do.trim() !== '') {
+      set.add(task.muc_do.trim());
+    }
+    return Array.from(set);
+  }, [categories, task]);
+
+  // Datasource Phòng ban lấy trực tiếp từ Cột A của sheet Settings (categories.departments), loại bỏ dòng trống
+  const departmentList = useMemo(() => {
+    let catDepts = (categories?.departments && Array.isArray(categories.departments) && categories.departments.length > 0)
+      ? categories.departments
+      : (window.INITIAL_CATEGORIES?.departments || ['Kinh tế', 'VH - XH', 'Văn phòng UBND', 'Trung tâm PVHCC', 'Trung tâm DVTH', 'Hội đồng nhân dân', 'Công an xã']);
+    const set = new Set(catDepts.map(d => String(d || '').trim()).filter(Boolean));
+    if (task.phong_ban && task.phong_ban.trim() !== '') {
+      set.add(task.phong_ban.trim());
+    }
+    return Array.from(set);
+  }, [categories, task]);
+
+  const activeEmployees = useMemo(() => {
+    const allEmps = (employees && Array.isArray(employees) && employees.length > 0) ? employees : (window.INITIAL_EMPLOYEES || []);
+    return allEmps.filter(emp => isEmployeeActive(emp));
+  }, [employees]);
+
+  const [formData, setFormData] = useState({
+    id: task.id,
+    excel_row: task.excel_row || null,
+    noi_ban_hanh: task.noi_ban_hanh || agencyList[0] || 'UBND tỉnh',
+    so_cong_van: task.so_cong_van || '',
+    ten_cong_viec: task.ten_cong_viec || '',
+    mo_ta: task.mo_ta || '',
+    nguoi_phu_trach: task.nguoi_phu_trach || '',
+    ngay_tao: formatDate(task.ngay_tao) !== '--' ? formatDate(task.ngay_tao) : (task.ngay_tao || ''),
+    deadline: formatDate(task.deadline) !== '--' ? formatDate(task.deadline) : (task.deadline || ''),
+    ngay_hoan_thanh: formatDate(task.ngay_hoan_thanh) !== '--' ? formatDate(task.ngay_hoan_thanh) : (task.ngay_hoan_thanh || ''),
+    trang_thai: task.trang_thai || 'Đang thực hiện',
+    ket_qua: task.ket_qua || '',
+    ghi_chu: task.ghi_chu || '',
+    don_vi_phoi_hop: task.don_vi_phoi_hop || '',
+    muc_do: task.muc_do || secretLevelList[0] || 'Mật',
+    phong_ban: task.phong_ban || ''
+  });
+
+  const sortedEmployees = useMemo(() => {
+    if (!formData.phong_ban || formData.phong_ban.trim() === '') return activeEmployees;
+    const deptLower = formData.phong_ban.trim().toLowerCase();
+    return [...activeEmployees].sort((a, b) => {
+      const aMatch = (a.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
+      const bMatch = (b.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
+      return aMatch - bMatch;
+    });
+  }, [activeEmployees, formData.phong_ban]);
+
+  const [isSubmitting, setIsSubmitting] = useState(false);
+
+  const handleSubmit = async (e) => {
+    e.preventDefault();
+    if (!formData.ten_cong_viec || !formData.so_cong_van) {
+      alert('Vui lòng điền đầy đủ Số công văn và Tên công việc!');
+      return;
+    }
+    if (!formData.muc_do || !formData.muc_do.trim()) {
+      alert('Vui lòng chọn Mức độ mật!');
+      return;
+    }
+    if (formData.trang_thai === 'Hoàn thành') {
+      if (!formData.ngay_hoan_thanh || !formData.ngay_hoan_thanh.trim()) {
+        alert('Khi chọn trạng thái "Hoàn thành", vui lòng nhập Ngày hoàn thành thực tế!');
+        return;
+      }
+      if (!formData.ket_qua || !formData.ket_qua.trim()) {
+        alert('Khi chọn trạng thái "Hoàn thành", vui lòng nhập Kết quả!');
+        return;
+      }
+    }
+    setIsSubmitting(true);
+    try {
+      await onSubmit(formData);
+    } finally {
+      setIsSubmitting(false);
+    }
+  };
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-content max-w-2xl max-h-[90vh] flex flex-col">
+        <div className="modal-header">
+          <div>
+            <h3 className="font-bold text-slate-900 text-base flex items-center gap-2">
+              <i data-lucide="lock" className="w-4 h-4 text-rose-600"></i>
+              <span>Chỉnh sửa Công việc VB Mật</span>
+            </h3>
+            <div className="flex items-center gap-2 mt-1">
+              <span className="text-xs font-semibold text-blue-600 bg-blue-50 px-2 py-0.5 rounded inline-block">
+                Số CV: {task.so_cong_van || 'Chưa có số CV'}
+              </span>
+              {task.muc_do && <SecretLevelBadge level={task.muc_do} />}
+            </div>
+          </div>
+          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100">
+            <i data-lucide="x" className="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <form onSubmit={handleSubmit} className="flex-1 flex flex-col min-h-0">
+          <div className="modal-body space-y-4 max-h-[70vh] overflow-y-auto p-4 md:p-6">
+            {/* Grid 1: Nơi ban hành & Số công văn */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Nơi ban hành *</label>
+                <SearchableSelect
+                  options={agencyList}
+                  value={formData.noi_ban_hanh}
+                  onChange={val => setFormData({ ...formData, noi_ban_hanh: val })}
+                  placeholder="Chọn hoặc tìm Nơi ban hành..."
+                  required={true}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Số công văn *</label>
+                <input
+                  type="text"
+                  placeholder="Ví dụ: 05/UBND-M"
+                  value={formData.so_cong_van}
+                  onChange={e => setFormData({ ...formData, so_cong_van: e.target.value })}
+                  className="form-input"
+                  required
+                />
+              </div>
+            </div>
+
+            {/* Grid 1.5: Mức độ mật (Cột S Settings) & Phòng ban (Cột A Settings) */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  <span className="flex items-center gap-1.5">
+                    <i data-lucide="shield-alert" className="w-3.5 h-3.5 text-rose-600"></i>
+                    <span>Mức độ mật *</span>
+                  </span>
+                </label>
+                <select
+                  value={formData.muc_do}
+                  onChange={e => setFormData({ ...formData, muc_do: e.target.value })}
+                  className="form-select font-semibold text-rose-700"
+                  required
+                >
+                  {secretLevelList.map(lvl => (
+                    <option key={lvl} value={lvl}>{lvl}</option>
+                  ))}
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Phòng ban</label>
+                <select
+                  value={formData.phong_ban}
+                  onChange={e => setFormData({ ...formData, phong_ban: e.target.value })}
+                  className="form-select font-medium text-slate-800"
+                >
+                  <option value="">-- Chọn phòng ban --</option>
+                  {departmentList.map(d => (
+                    <option key={d} value={d}>{d}</option>
+                  ))}
+                </select>
+              </div>
+            </div>
+
+            {/* Block 2: Tên công việc */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Tên công việc / Trích yếu *</label>
+              <textarea
+                rows={3}
+                placeholder="Nhập tên công việc hoặc nội dung trích yếu..."
+                value={formData.ten_cong_viec}
+                onChange={e => setFormData({ ...formData, ten_cong_viec: e.target.value })}
+                className="form-input h-auto py-2"
+                required
+              ></textarea>
+            </div>
+
+            {/* Block 3: Mô tả */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Mô tả</label>
+              <input
+                type="text"
+                placeholder="Mô tả tóm tắt nội dung nhiệm vụ..."
+                value={formData.mo_ta}
+                onChange={e => setFormData({ ...formData, mo_ta: e.target.value })}
+                className="form-input"
+              />
+            </div>
+
+            {/* Grid 2: Người phụ trách & Đơn vị/Người phối hợp */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Người phụ trách</label>
+                <SearchableSelect
+                  options={sortedEmployees?.map(emp => ({
+                    value: emp.ho_ten,
+                    label: emp.ho_ten,
+                    subtext: emp.chuc_vu ? `${emp.chuc_vu} - ${emp.phong_ban || ''}` : emp.phong_ban
+                  })) || []}
+                  value={formData.nguoi_phu_trach}
+                  onChange={val => setFormData({ ...formData, nguoi_phu_trach: val })}
+                  placeholder="-- Chọn hoặc tìm Người phụ trách --"
+                  required={false}
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị/Người phối hợp</label>
+                <input
+                  type="text"
+                  placeholder="Ví dụ: Công an xã, Quân sự xã, Nguyễn Văn A..."
+                  value={formData.don_vi_phoi_hop}
+                  onChange={e => setFormData({ ...formData, don_vi_phoi_hop: e.target.value })}
+                  className="form-input"
+                />
+              </div>
+            </div>
+
+            {/* Grid 3: Ngày tạo & Deadline */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Ngày tạo</label>
+                <DateInput
+                  value={formData.ngay_tao}
+                  onChange={val => setFormData({ ...formData, ngay_tao: val })}
+                  placeholder="dd/mm/yyyy"
+                />
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Deadline</label>
+                <DateInput
+                  value={formData.deadline}
+                  onChange={val => setFormData({ ...formData, deadline: val })}
+                  placeholder="dd/mm/yyyy"
+                />
+              </div>
+            </div>
+
+            {/* Grid 4: Trạng thái & Ngày hoàn thành */}
+            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">Trạng thái *</label>
+                <select
+                  value={formData.trang_thai}
+                  onChange={e => setFormData({ ...formData, trang_thai: e.target.value })}
+                  className="form-select"
+                >
+                  <option value="Đang thực hiện">Đang thực hiện</option>
+                  <option value="Hoàn thành">Hoàn thành</option>
+                  <option value="Quá hạn">Quá hạn</option>
+                  <option value="Tạm dừng">Tạm dừng</option>
+                  <option value="Hủy">Hủy</option>
+                </select>
+              </div>
+
+              <div>
+                <label className="block text-xs font-semibold text-slate-700 mb-1">
+                  Ngày hoàn thành {formData.trang_thai === 'Hoàn thành' ? '*' : ''}
+                </label>
+                <DateInput
+                  value={formData.ngay_hoan_thanh}
+                  onChange={val => setFormData({ ...formData, ngay_hoan_thanh: val })}
+                  placeholder="dd/mm/yyyy"
+                />
+              </div>
+            </div>
+
+            {/* Block 5: Kết quả */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">
+                Kết quả {formData.trang_thai === 'Hoàn thành' ? '*' : ''}
+              </label>
+              <textarea
+                rows={2}
+                placeholder="Ví dụ: Báo cáo mật số 12/BC-UBND..."
+                value={formData.ket_qua}
+                onChange={e => setFormData({ ...formData, ket_qua: e.target.value })}
+                className="form-input h-auto py-2"
+              ></textarea>
+            </div>
+
+            {/* Block 6: Ghi chú */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Ghi chú</label>
+              <input
+                type="text"
+                placeholder="Ghi chú thêm (nếu có)..."
+                value={formData.ghi_chu}
+                onChange={e => setFormData({ ...formData, ghi_chu: e.target.value })}
+                className="form-input"
+              />
+            </div>
+          </div>
+
+          <div className="modal-footer">
+            <button type="button" onClick={onClose} disabled={isSubmitting} className="btn-secondary">Hủy</button>
+            <button type="submit" disabled={isSubmitting} className="btn-primary inline-flex items-center gap-1.5 min-w-[150px] justify-center">
+              {isSubmitting ? (
+                <>
+                  <Spinner className="w-4 h-4 text-white" />
+                  <span>Đang lưu thay đổi...</span>
+                </>
+              ) : (
+                <>
+                  <i data-lucide="check" className="w-4 h-4"></i>
+                  <span>Lưu thay đổi</span>
+                </>
+              )}
+            </button>
+          </div>
+        </form>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------
+// MODAL: CHI TIẾT CÔNG VIỆC VB MẬT
+// ----------------------------------------------------------------------
+function SecretTaskDetailModal({ task, isViewOnly, onClose, onOpenEditTask, onOpenPrintSubmission }) {
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-content max-w-2xl">
+        <div className="modal-header">
+          <div>
+            <div className="flex items-center gap-2 flex-wrap">
+              <span className={`text-xs font-bold px-2 py-0.5 rounded ${
+                isTaskOverdue(task) ? 'text-rose-600 bg-rose-50 border border-rose-200' : 'text-blue-600 bg-blue-50'
+              }`}>{task.so_cong_van || '--'}</span>
+              <SecretLevelBadge level={task.muc_do} />
+            </div>
+            <h3 className="font-bold text-slate-900 text-base mt-1">{task.ten_cong_viec}</h3>
+          </div>
+          <button onClick={onClose} className="p-1 rounded-lg text-slate-400 hover:bg-slate-100">
+            <i data-lucide="x" className="w-5 h-5"></i>
+          </button>
+        </div>
+
+        <div className="modal-body space-y-5">
+          {/* Metadata Grid */}
+          <div className="grid grid-cols-2 sm:grid-cols-3 gap-4 p-4 bg-slate-50 rounded-xl border border-slate-200/60 text-xs">
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Nơi ban hành</span>
+              <span className="font-semibold text-slate-800">{task.noi_ban_hanh || '--'}</span>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Phòng ban</span>
+              <span className="font-bold text-blue-700">{task.phong_ban || '--'}</span>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Người phụ trách</span>
+              <span className="font-bold text-slate-800">{task.nguoi_phu_trach || '--'}</span>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Đơn vị/Người phối hợp</span>
+              <span className="font-medium text-slate-800">{task.don_vi_phoi_hop || '--'}</span>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Mức độ mật</span>
+              <div className="mt-0.5"><SecretLevelBadge level={task.muc_do} /></div>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Trạng thái</span>
+              <div className="mt-0.5"><StatusBadge status={task.trang_thai} /></div>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Đánh giá</span>
+              <div className="mt-0.5"><RatingBadge task={task} rating={calculateEvaluation(task)} /></div>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Ngày tạo</span>
+              <span className="font-mono text-slate-700">{formatDate(task.ngay_tao)}</span>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Deadline</span>
+              <span className="font-mono text-slate-700">{formatDate(task.deadline)}</span>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Ngày hoàn thành</span>
+              <span className="font-mono text-slate-700">{formatDate(task.ngay_hoan_thanh)}</span>
+            </div>
+            <div>
+              <span className="block text-slate-400 uppercase font-semibold">Số ngày còn lại / trễ</span>
+              <span className="font-mono text-slate-700">
+                {task.so_ngay_tre && task.so_ngay_tre !== '0'
+                  ? `Trễ ${task.so_ngay_tre} ngày`
+                  : (task.so_ngay_con_lai !== '' && task.so_ngay_con_lai !== undefined ? `Còn ${task.so_ngay_con_lai} ngày` : '--')}
+              </span>
+            </div>
+          </div>
+
+          {task.mo_ta && (
+            <div>
+              <h4 className="text-xs font-bold text-slate-700 uppercase mb-1.5">Mô tả nội dung</h4>
+              <p className="text-sm text-slate-600 bg-white p-3 rounded-xl border border-slate-200">{task.mo_ta}</p>
+            </div>
+          )}
+
+          {task.ket_qua && (
+            <div>
+              <h4 className="text-xs font-bold text-slate-700 uppercase mb-1.5">Kết quả</h4>
               <p className="text-sm text-emerald-800 bg-emerald-50/70 p-3 rounded-xl border border-emerald-200">{task.ket_qua}</p>
             </div>
           )}
