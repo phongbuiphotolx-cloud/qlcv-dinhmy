@@ -4466,7 +4466,7 @@ function TasksView({
                 <th className="w-10 text-center px-1">STT</th>
                 <th className="w-28 text-left px-2 break-words">Số công văn</th>
                 <th className="text-left px-2 min-w-[200px]">Tên công việc</th>
-                <th className="w-32 text-left px-2 break-words">Phòng ban / Phụ trách</th>
+                <th className="w-36 text-left px-2 break-words">Phòng ban phụ trách</th>
                 <th className="w-36 text-left px-2 break-words">Đơn vị / Người phối hợp</th>
                 <th className="w-24 text-center px-1.5 whitespace-nowrap">Deadline</th>
                 <th className="w-28 text-center px-1.5 whitespace-nowrap">Ngày hoàn thành</th>
@@ -13906,17 +13906,23 @@ function SecretTasksView({
     return ['Mật', 'Tối mật', 'Tuyệt mật'];
   }, [categories, tasks]);
 
-  // Danh sách công chức đang làm việc để lọc theo Người phụ trách
-  const activeEmployees = useMemo(() => {
-    const allEmps = (employees && Array.isArray(employees) && employees.length > 0) ? employees : (window.INITIAL_EMPLOYEES || []);
-    return allEmps.filter(emp => isEmployeeActive(emp));
-  }, [employees]);
+  // Nguồn dữ liệu Phòng ban lấy trực tiếp từ Cột A của sheet Settings (categories.departments), loại bỏ dòng trống
+  const departmentList = useMemo(() => {
+    let list = [];
+    if (categories?.departments && Array.isArray(categories.departments) && categories.departments.length > 0) {
+      list = categories.departments;
+    } else {
+      list = window.INITIAL_CATEGORIES?.departments || ['Kinh tế', 'VH - XH', 'Văn phòng UBND', 'Trung tâm PVHCC', 'Trung tâm DVTH', 'Hội đồng nhân dân', 'Công an xã'];
+    }
+    const fromTasks = (tasks || []).map(t => String(t.phong_ban || '').trim()).filter(Boolean);
+    return Array.from(new Set([...list.map(d => String(d || '').trim()).filter(Boolean), ...fromTasks]));
+  }, [categories, tasks]);
 
   const [draftFilters, setDraftFilters] = useState({
     taskName: '',
     docNo: '',
     secretLevel: '',
-    assignee: '',
+    department: '',
     status: '',
     rating: '',
     fromDate: '',
@@ -13927,7 +13933,7 @@ function SecretTasksView({
     taskName: '',
     docNo: '',
     secretLevel: '',
-    assignee: '',
+    department: '',
     status: '',
     rating: '',
     fromDate: '',
@@ -13949,7 +13955,7 @@ function SecretTasksView({
       taskName: '',
       docNo: '',
       secretLevel: '',
-      assignee: '',
+      department: '',
       status: '',
       rating: '',
       fromDate: '',
@@ -13985,9 +13991,9 @@ function SecretTasksView({
         if (taskLvl !== targetLvl) return false;
       }
 
-      // 4. Người phụ trách
-      if (activeFilters.assignee && activeFilters.assignee.trim() !== '') {
-        if ((task.nguoi_phu_trach || '').trim() !== activeFilters.assignee.trim()) return false;
+      // 4. Phòng ban phụ trách
+      if (activeFilters.department && activeFilters.department.trim() !== '') {
+        if ((task.phong_ban || '').trim() !== activeFilters.department.trim()) return false;
       }
 
       // 5. Từ ngày -> Đến ngày (task.ngay_tao)
@@ -14144,7 +14150,7 @@ function SecretTasksView({
     <div className="space-y-2">
       {/* Filter Toolbar */}
       <div className="bg-white rounded-xl border border-slate-200 p-3.5 shadow-xs space-y-3">
-        {/* ROW 1: Tên CV, Số CV, Mức độ mật, Người phụ trách, Actions (Tìm kiếm, Đặt lại) */}
+        {/* ROW 1: Tên CV, Số CV, Mức độ mật, Phòng ban, Actions (Tìm kiếm, Đặt lại) */}
         <div className="grid grid-cols-1 sm:grid-cols-2 md:grid-cols-3 lg:grid-cols-5 gap-3 items-end">
           {/* Col 1: Tên công việc */}
           <div>
@@ -14190,23 +14196,19 @@ function SecretTasksView({
             </select>
           </div>
 
-          {/* Col 4: Người phụ trách */}
+          {/* Col 4: Phòng ban */}
           <div>
-            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Người phụ trách</label>
-            <SearchableSelect
-              options={[
-                { value: '', label: '-- Tất cả --' },
-                ...(activeEmployees?.map(e => ({
-                  value: e.ho_ten,
-                  label: e.ho_ten,
-                  subtext: e.chuc_vu ? `${e.chuc_vu} - ${e.phong_ban || ''}` : e.phong_ban
-                })) || [])
-              ]}
-              value={draftFilters.assignee}
-              onChange={val => setDraftFilters({ ...draftFilters, assignee: val })}
-              placeholder="-- Tất cả --"
-              required={false}
-            />
+            <label className="block text-[11px] font-bold text-slate-500 uppercase mb-1">Phòng ban</label>
+            <select
+              value={draftFilters.department}
+              onChange={e => setDraftFilters({ ...draftFilters, department: e.target.value })}
+              className="form-select w-full"
+            >
+              <option value="">-- Tất cả phòng ban --</option>
+              {departmentList.map(dept => (
+                <option key={dept} value={dept}>{dept}</option>
+              ))}
+            </select>
           </div>
 
           {/* Col 5: Row 1 Actions (Tìm kiếm & Đặt lại) */}
@@ -14336,7 +14338,7 @@ function SecretTasksView({
                 <th className="w-32 text-left px-2 break-words">Số công văn / Nơi ban hành</th>
                 <th className="w-24 text-center px-1.5 whitespace-nowrap">Mức độ mật</th>
                 <th className="text-left px-2 min-w-[200px]">Tên công việc</th>
-                <th className="w-32 text-left px-2 break-words">Phòng ban / Phụ trách</th>
+                <th className="w-36 text-left px-2 break-words">Phòng ban phụ trách</th>
                 <th className="w-32 text-left px-2 break-words">Đơn vị / Người phối hợp</th>
                 <th className="w-24 text-center px-1.5 whitespace-nowrap">Deadline</th>
                 <th className="w-28 text-center px-1.5 whitespace-nowrap">Ngày hoàn thành</th>
@@ -14401,15 +14403,15 @@ function SecretTasksView({
                         </div>
                       )}
                     </td>
-                    <td className="align-top text-xs px-2 py-2 w-32">
-                      {task.phong_ban && (
-                        <div className="text-[10px] text-slate-400 font-normal truncate" title={task.phong_ban}>
-                          {task.phong_ban}
+                    <td className="align-top text-xs px-2 py-2 w-36">
+                      {task.phong_ban && task.phong_ban.trim() !== '' ? (
+                        <div className="flex items-center gap-1.5 font-semibold text-slate-800" title={task.phong_ban}>
+                          <i data-lucide="building-2" className="w-3.5 h-3.5 text-slate-400 shrink-0"></i>
+                          <span className="leading-tight break-words">{task.phong_ban}</span>
                         </div>
+                      ) : (
+                        <span className="text-xs text-slate-400 italic">Chưa phân công</span>
                       )}
-                      <div className="font-bold text-slate-800 text-xs mt-0.5 truncate" title={task.nguoi_phu_trach}>
-                        {task.nguoi_phu_trach || 'Chưa phân công'}
-                      </div>
                     </td>
                     <td className="align-top text-xs px-2 py-2 w-32">
                       <div className="text-xs font-medium text-slate-700 leading-tight line-clamp-2" title={task.don_vi_phoi_hop || ''}>
@@ -14534,11 +14536,10 @@ function SecretTasksView({
 
               <div className="grid grid-cols-2 gap-2 text-xs text-slate-500 pt-2 border-t border-slate-100">
                 <div>
-                  <span className="block text-[10px] text-slate-400 uppercase font-semibold">Phòng ban / Phụ trách</span>
-                  <span className="font-bold text-slate-800">{task.nguoi_phu_trach || 'Chưa phân công'}</span>
-                  {task.phong_ban && (
-                    <span className="block text-[10px] text-blue-600 font-medium mt-0.5 truncate">{task.phong_ban}</span>
-                  )}
+                  <span className="block text-[10px] text-slate-400 uppercase font-semibold">Phòng ban phụ trách</span>
+                  <span className={`font-bold ${task.phong_ban ? 'text-slate-800' : 'text-slate-400 italic font-normal'}`}>
+                    {task.phong_ban || 'Chưa phân công'}
+                  </span>
                   <span className="block text-[10px] text-slate-500 mt-0.5 truncate">{task.noi_ban_hanh || '--'}</span>
                 </div>
                 <div>
@@ -14608,17 +14609,11 @@ function AddSecretTaskModal({ categories, employees, onClose, onSubmit }) {
     return Array.from(new Set(list.map(d => String(d || '').trim()).filter(Boolean)));
   }, [categories]);
 
-  const activeEmployees = useMemo(() => {
-    const allEmps = (employees && Array.isArray(employees) && employees.length > 0) ? employees : (window.INITIAL_EMPLOYEES || []);
-    return allEmps.filter(emp => isEmployeeActive(emp));
-  }, [employees]);
-
   const [formData, setFormData] = useState(() => ({
     noi_ban_hanh: agencyList[0] || 'UBND tỉnh',
     so_cong_van: '',
     ten_cong_viec: '',
     mo_ta: '',
-    nguoi_phu_trach: '',
     ngay_tao: formatDate(new Date()),
     deadline: '',
     ngay_hoan_thanh: '',
@@ -14629,17 +14624,6 @@ function AddSecretTaskModal({ categories, employees, onClose, onSubmit }) {
     muc_do: secretLevelList[0] || 'Mật',
     phong_ban: ''
   }));
-
-  // Ưu tiên hiển thị công chức thuộc Phòng ban đã chọn lên đầu danh sách Người phụ trách
-  const sortedEmployees = useMemo(() => {
-    if (!formData.phong_ban || formData.phong_ban.trim() === '') return activeEmployees;
-    const deptLower = formData.phong_ban.trim().toLowerCase();
-    return [...activeEmployees].sort((a, b) => {
-      const aMatch = (a.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
-      const bMatch = (b.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
-      return aMatch - bMatch;
-    });
-  }, [activeEmployees, formData.phong_ban]);
 
   useEffect(() => {
     if (!formData.muc_do && secretLevelList.length > 0) {
@@ -14782,33 +14766,16 @@ function AddSecretTaskModal({ categories, employees, onClose, onSubmit }) {
               />
             </div>
 
-            {/* Grid 2: Người phụ trách & Đơn vị/Người phối hợp */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Người phụ trách</label>
-                <SearchableSelect
-                  options={sortedEmployees?.map(emp => ({
-                    value: emp.ho_ten,
-                    label: emp.ho_ten,
-                    subtext: emp.chuc_vu ? `${emp.chuc_vu} - ${emp.phong_ban || ''}` : emp.phong_ban
-                  })) || []}
-                  value={formData.nguoi_phu_trach}
-                  onChange={val => setFormData({ ...formData, nguoi_phu_trach: val })}
-                  placeholder="-- Chọn hoặc tìm Người phụ trách --"
-                  required={false}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị/Người phối hợp</label>
-                <input
-                  type="text"
-                  placeholder="Ví dụ: Công an xã, Quân sự xã, Nguyễn Văn A..."
-                  value={formData.don_vi_phoi_hop}
-                  onChange={e => setFormData({ ...formData, don_vi_phoi_hop: e.target.value })}
-                  className="form-input"
-                />
-              </div>
+            {/* Block 4: Đơn vị/Người phối hợp */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị/Người phối hợp</label>
+              <input
+                type="text"
+                placeholder="Ví dụ: Công an xã, Quân sự xã, Nguyễn Văn A..."
+                value={formData.don_vi_phoi_hop}
+                onChange={e => setFormData({ ...formData, don_vi_phoi_hop: e.target.value })}
+                className="form-input"
+              />
             </div>
 
             {/* Grid 3: Ngày tạo & Deadline */}
@@ -14957,11 +14924,6 @@ function EditSecretTaskModal({ task, categories, employees, onClose, onSubmit })
     return Array.from(set);
   }, [categories, task]);
 
-  const activeEmployees = useMemo(() => {
-    const allEmps = (employees && Array.isArray(employees) && employees.length > 0) ? employees : (window.INITIAL_EMPLOYEES || []);
-    return allEmps.filter(emp => isEmployeeActive(emp));
-  }, [employees]);
-
   const [formData, setFormData] = useState({
     id: task.id,
     excel_row: task.excel_row || null,
@@ -14969,7 +14931,6 @@ function EditSecretTaskModal({ task, categories, employees, onClose, onSubmit })
     so_cong_van: task.so_cong_van || '',
     ten_cong_viec: task.ten_cong_viec || '',
     mo_ta: task.mo_ta || '',
-    nguoi_phu_trach: task.nguoi_phu_trach || '',
     ngay_tao: formatDate(task.ngay_tao) !== '--' ? formatDate(task.ngay_tao) : (task.ngay_tao || ''),
     deadline: formatDate(task.deadline) !== '--' ? formatDate(task.deadline) : (task.deadline || ''),
     ngay_hoan_thanh: formatDate(task.ngay_hoan_thanh) !== '--' ? formatDate(task.ngay_hoan_thanh) : (task.ngay_hoan_thanh || ''),
@@ -14980,16 +14941,6 @@ function EditSecretTaskModal({ task, categories, employees, onClose, onSubmit })
     muc_do: task.muc_do || secretLevelList[0] || 'Mật',
     phong_ban: task.phong_ban || ''
   });
-
-  const sortedEmployees = useMemo(() => {
-    if (!formData.phong_ban || formData.phong_ban.trim() === '') return activeEmployees;
-    const deptLower = formData.phong_ban.trim().toLowerCase();
-    return [...activeEmployees].sort((a, b) => {
-      const aMatch = (a.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
-      const bMatch = (b.phong_ban || '').trim().toLowerCase() === deptLower ? 0 : 1;
-      return aMatch - bMatch;
-    });
-  }, [activeEmployees, formData.phong_ban]);
 
   const [isSubmitting, setIsSubmitting] = useState(false);
 
@@ -15131,33 +15082,16 @@ function EditSecretTaskModal({ task, categories, employees, onClose, onSubmit })
               />
             </div>
 
-            {/* Grid 2: Người phụ trách & Đơn vị/Người phối hợp */}
-            <div className="grid grid-cols-1 sm:grid-cols-2 gap-4">
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Người phụ trách</label>
-                <SearchableSelect
-                  options={sortedEmployees?.map(emp => ({
-                    value: emp.ho_ten,
-                    label: emp.ho_ten,
-                    subtext: emp.chuc_vu ? `${emp.chuc_vu} - ${emp.phong_ban || ''}` : emp.phong_ban
-                  })) || []}
-                  value={formData.nguoi_phu_trach}
-                  onChange={val => setFormData({ ...formData, nguoi_phu_trach: val })}
-                  placeholder="-- Chọn hoặc tìm Người phụ trách --"
-                  required={false}
-                />
-              </div>
-
-              <div>
-                <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị/Người phối hợp</label>
-                <input
-                  type="text"
-                  placeholder="Ví dụ: Công an xã, Quân sự xã, Nguyễn Văn A..."
-                  value={formData.don_vi_phoi_hop}
-                  onChange={e => setFormData({ ...formData, don_vi_phoi_hop: e.target.value })}
-                  className="form-input"
-                />
-              </div>
+            {/* Block 4: Đơn vị/Người phối hợp */}
+            <div>
+              <label className="block text-xs font-semibold text-slate-700 mb-1">Đơn vị/Người phối hợp</label>
+              <input
+                type="text"
+                placeholder="Ví dụ: Công an xã, Quân sự xã, Nguyễn Văn A..."
+                value={formData.don_vi_phoi_hop}
+                onChange={e => setFormData({ ...formData, don_vi_phoi_hop: e.target.value })}
+                className="form-input"
+              />
             </div>
 
             {/* Grid 3: Ngày tạo & Deadline */}
@@ -15289,12 +15223,8 @@ function SecretTaskDetailModal({ task, isViewOnly, onClose, onOpenEditTask, onOp
               <span className="font-semibold text-slate-800">{task.noi_ban_hanh || '--'}</span>
             </div>
             <div>
-              <span className="block text-slate-400 uppercase font-semibold">Phòng ban</span>
-              <span className="font-bold text-blue-700">{task.phong_ban || '--'}</span>
-            </div>
-            <div>
-              <span className="block text-slate-400 uppercase font-semibold">Người phụ trách</span>
-              <span className="font-bold text-slate-800">{task.nguoi_phu_trach || '--'}</span>
+              <span className="block text-slate-400 uppercase font-semibold">Phòng ban phụ trách</span>
+              <span className="font-bold text-blue-700">{task.phong_ban || 'Chưa phân công'}</span>
             </div>
             <div>
               <span className="block text-slate-400 uppercase font-semibold">Đơn vị/Người phối hợp</span>
