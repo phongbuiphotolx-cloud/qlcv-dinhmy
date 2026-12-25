@@ -9,6 +9,7 @@
           "index.html",
           "css/**",
           "js/**",
+          "modules/menu-manager/**",
           "favicon.ico",
           "logo.ico",
           "logo.ico.ico"

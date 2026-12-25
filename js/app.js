@@ -242,7 +242,8 @@ const ROUTE_MAP = {
   '/tro-ly-ai-dat-ten': 'doc-naming',
   '/tro-ly-cham-kpi': 'kpi-assistant',
   '/cham-kpi': 'kpi-assistant',
-  '/kpi-assistant': 'kpi-assistant'
+  '/kpi-assistant': 'kpi-assistant',
+  '/quan-ly-menu': 'menu-manager'
 };
 
 const TAB_TO_ROUTE = {
@@ -265,7 +266,8 @@ const TAB_TO_ROUTE = {
   'category-statuses': '/trang-thai-cong-viec',
   'category-employees': '/cong-chuc',
   'category-accounts': '/tai-khoan',
-  'settings': '/cai-dat-he-thong'
+  'settings': '/cai-dat-he-thong',
+  'menu-manager': '/quan-ly-menu'
 };
 
 const SECRET_TASKS_ALLOWED_USERS = ['admin', 'ubnd.lanhdao'];
@@ -591,20 +593,31 @@ function App() {
   // - ADMIN: Quản trị hệ thống cao nhất (thấy tất cả menu, danh mục, cài đặt hệ thống)
   // - ALL: Xem tổng hợp & chọn tất cả các phòng ban trong nghiệp vụ (không xem menu quản trị)
   const isAdmin = user?.role === 'ADMIN';
-  const hasSecretTasksAccess = canAccessSecretTasks(user);
+  const menuAccess = window.MenuManagerModule ? window.MenuManagerModule.useMenuAccess(user) : null;
+  const hasSecretTasksAccess = menuAccess ? menuAccess.canAccessTab('secret-tasks') : canAccessSecretTasks(user);
+  const hasCategoriesAccess = menuAccess ? menuAccess.canAccessTab('categories') : isAdmin;
+  const hasSettingsAccess = menuAccess ? menuAccess.canAccessTab('settings') : isAdmin;
+  const hasMenuManagerAccess = isAdmin && (menuAccess ? menuAccess.canAccessTab('menu-manager') : true);
   const hasAllDeptAccess = user?.role === 'ADMIN' || user?.role === 'ALL' || user?.department === 'ALL';
   const isEdit = user?.role === 'EDIT' || user?.role === 'ALL' || isAdmin;
   const isViewOnly = user?.role === 'VIEW' && !isAdmin && user?.role !== 'ALL';
   const userDept = user?.department || (hasAllDeptAccess ? 'ALL' : 'Kinh tế');
 
-  // Protect menu tabs for non-admin users (only ADMIN can access categories/settings; only admin & ubnd.lanhdao can access VB Mật)
+  // Protect menu tabs via Menu_Config access rules (with safe fallback)
   useEffect(() => {
-    if (user && !isAdmin && (activeTab === 'categories' || activeTab.startsWith('category-') || activeTab === 'settings')) {
+    if (!user) return;
+    if (menuAccess) {
+      if (!menuAccess.canAccessTab(activeTab)) {
+        setActiveTab('dashboard');
+      }
+      return;
+    }
+    if (!isAdmin && (activeTab === 'categories' || activeTab.startsWith('category-') || activeTab === 'settings' || activeTab === 'menu-manager')) {
       setActiveTab('dashboard');
-    } else if (user && !hasSecretTasksAccess && activeTab === 'secret-tasks') {
+    } else if (!hasSecretTasksAccess && activeTab === 'secret-tasks') {
       setActiveTab('dashboard');
     }
-  }, [user, isAdmin, hasSecretTasksAccess, activeTab]);
+  }, [user, isAdmin, hasSecretTasksAccess, menuAccess?.accessMap, activeTab]);
 
   // Department task filtering according to role
   const visibleTasks = useMemo(() => {
@@ -1820,6 +1833,7 @@ function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         user={user}
+        menuAccess={menuAccess}
         onLogout={() => handleLogout(false)}
         isCollapsed={isSidebarCollapsed}
         onToggleCollapse={() => setIsSidebarCollapsed(prev => !prev)}
@@ -1832,6 +1846,7 @@ function App() {
         activeTab={activeTab}
         setActiveTab={setActiveTab}
         user={user}
+        menuAccess={menuAccess}
         onLogout={() => handleLogout(false)}
       />
 
@@ -1956,7 +1971,7 @@ function App() {
           {activeTab === 'schedule' && <ScheduleView />}
           {activeTab === 'doc-naming' && <DocNamingView user={user} addToast={addToast} />}
           {activeTab === 'kpi-assistant' && <KpiAssistantView user={user} addToast={addToast} />}
-          {isAdmin && activeTab === 'categories' && (
+          {hasCategoriesAccess && activeTab === 'categories' && (
             <CategoriesView
               subTab="category-agencies"
               categories={categories}
@@ -1971,7 +1986,7 @@ function App() {
               addToast={addToast}
             />
           )}
-          {isAdmin && activeTab.startsWith('category-') && (
+          {hasCategoriesAccess && activeTab.startsWith('category-') && (
             <CategoriesView
               subTab={activeTab}
               categories={categories}
@@ -1986,7 +2001,7 @@ function App() {
               addToast={addToast}
             />
           )}
-          {isAdmin && activeTab === 'settings' && (
+          {hasSettingsAccess && activeTab === 'settings' && (
             <SettingsView
               user={user}
               setUser={setUser}
@@ -1994,6 +2009,16 @@ function App() {
               setAccounts={setAccounts}
               categories={categories}
               onRefresh={refreshDataFromBackend}
+              addToast={addToast}
+            />
+          )}
+          {hasMenuManagerAccess && activeTab === 'menu-manager' && window.MenuManagerModule?.MenuManagerPage && (
+            <window.MenuManagerModule.MenuManagerPage
+              user={user}
+              menuConfig={menuAccess?.menuConfig || []}
+              accountSuggestions={menuAccess?.accountSuggestions || []}
+              onConfigSaved={(updated) => menuAccess?.setMenuConfig(updated)}
+              onRefresh={(force) => menuAccess?.refreshMenuConfig(force)}
               addToast={addToast}
             />
           )}
@@ -2218,7 +2243,7 @@ function App() {
 // ----------------------------------------------------------------------
 // 2. DESKTOP SIDEBAR COMPONENT
 // ----------------------------------------------------------------------
-function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false, onToggleCollapse }) {
+function Sidebar({ activeTab, setActiveTab, user, menuAccess = null, onLogout, isCollapsed = false, onToggleCollapse }) {
   const isAdmin = user?.role === 'ADMIN';
 
   const [isCatOpen, setIsCatOpen] = useState(() => activeTab.startsWith('category') || activeTab === 'categories');
@@ -2230,7 +2255,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
   }, [activeTab]);
 
   const hasSecretAccess = canAccessSecretTasks(user);
-  const menuItems = [
+  const allMenuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
     {
       id: 'doc-naming',
@@ -2242,13 +2267,31 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
     { id: 'kpi-assistant', label: 'Trợ lý chấm KPI', icon: 'clipboard-check' },
     { id: 'tasks', label: 'Quản lý công việc', icon: 'check-square' },
     { id: 'party-tasks', label: 'Quản lý Công việc Đảng', icon: 'flag' },
-    ...(hasSecretAccess ? [{ id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' }] : []),
+    { id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' },
     { id: 'leadership-tasks', label: 'Lãnh đạo giao việc', icon: 'badge-check' },
     { id: 'leadership-reports', label: 'Báo cáo Lãnh đạo giao', icon: 'file-bar-chart-2' },
     { id: 'kpi', label: 'Đánh giá công việc', icon: 'award' },
     { id: 'reports', label: 'Báo cáo tổng hợp', icon: 'bar-chart-3' },
     { id: 'schedule', label: 'Lịch công tác', icon: 'calendar' }
   ];
+  const menuItems = allMenuItems
+    .filter(item =>
+      menuAccess ? menuAccess.isVisibleInSidebar(item.id) : (item.id !== 'secret-tasks' || hasSecretAccess)
+    )
+    .map(item => {
+      if (!menuAccess) return item;
+      const customLabel = menuAccess.getMenuLabel(item.id, item.label);
+      if (customLabel && customLabel !== item.label) {
+        return { ...item, label: customLabel, labelLine1: null, labelLine2: null };
+      }
+      return item;
+    });
+  const showCategoriesMenu = menuAccess ? menuAccess.isVisibleInSidebar('categories') : isAdmin;
+  const showSettingsMenu = menuAccess ? menuAccess.isVisibleInSidebar('settings') : isAdmin;
+  const showMenuManagerMenu = isAdmin && (menuAccess ? menuAccess.isVisibleInSidebar('menu-manager') : true);
+  const categoriesLabel = menuAccess ? menuAccess.getMenuLabel('categories', 'Danh mục') : 'Danh mục';
+  const settingsLabel = menuAccess ? menuAccess.getMenuLabel('settings', 'Cài đặt hệ thống') : 'Cài đặt hệ thống';
+  const menuManagerLabel = menuAccess ? menuAccess.getMenuLabel('menu-manager', 'Quản lý Menu') : 'Quản lý Menu';
 
   const subMenuItems = [
     { id: 'category-departments', label: 'Phòng ban', icon: 'building-2' },
@@ -2348,7 +2391,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
         })}
 
         {/* Collapsible Danh mục Sub-menu */}
-        {isAdmin && (
+        {showCategoriesMenu && (
           <div className="pt-1">
             <button
               type="button"
@@ -2358,7 +2401,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
                 }
                 setIsCatOpen(prev => !prev);
               }}
-              title={isCollapsed ? "Danh mục" : undefined}
+              title={isCollapsed ? categoriesLabel : undefined}
               className={`w-full flex items-center ${isCollapsed ? 'justify-center px-2 py-3' : 'justify-between px-3.5 py-2.5'} rounded-xl font-medium text-sm transition-all duration-150 ${
                 isCatActive
                   ? 'bg-blue-50 text-blue-600 font-semibold shadow-xs'
@@ -2367,7 +2410,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
             >
               <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'gap-3'}`}>
                 <Icon name="folder-tree" className={`w-5 h-5 ${isCatActive ? 'text-blue-600' : 'text-slate-400'}`} />
-                <span className={isCollapsed ? 'hidden' : 'inline'}>Danh mục</span>
+                <span className={isCollapsed ? 'hidden' : 'inline'}>{categoriesLabel}</span>
               </div>
               <Icon name="chevron-down" className={`w-4 h-4 text-slate-400 transition-transform duration-200 ${isCatOpen ? 'rotate-180' : ''} ${isCollapsed ? 'hidden' : 'inline-block'}`} />
             </button>
@@ -2395,10 +2438,10 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
           </div>
         )}
 
-        {isAdmin && (
+        {showSettingsMenu && (
           <button
             onClick={() => setActiveTab('settings')}
-            title={isCollapsed ? "Cài đặt hệ thống" : undefined}
+            title={isCollapsed ? settingsLabel : undefined}
             className={`w-full flex items-center ${isCollapsed ? 'justify-center px-2 py-3' : 'justify-between px-3.5 py-2.5'} rounded-xl font-medium text-sm transition-all duration-150 ${
               activeTab === 'settings'
                 ? 'bg-blue-50 text-blue-600 font-semibold shadow-xs'
@@ -2407,7 +2450,24 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
           >
             <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'gap-3'}`}>
               <Icon name="settings" className={`w-5 h-5 ${activeTab === 'settings' ? 'text-blue-600' : 'text-slate-400'}`} />
-              <span className={isCollapsed ? 'hidden' : 'inline'}>Cài đặt hệ thống</span>
+              <span className={isCollapsed ? 'hidden' : 'inline'}>{settingsLabel}</span>
+            </div>
+          </button>
+        )}
+
+        {showMenuManagerMenu && (
+          <button
+            onClick={() => setActiveTab('menu-manager')}
+            title={isCollapsed ? menuManagerLabel : undefined}
+            className={`w-full flex items-center ${isCollapsed ? 'justify-center px-2 py-3' : 'justify-between px-3.5 py-2.5'} rounded-xl font-medium text-sm transition-all duration-150 ${
+              activeTab === 'menu-manager'
+                ? 'bg-blue-50 text-blue-600 font-semibold shadow-xs'
+                : 'text-slate-600 hover:bg-slate-50 hover:text-slate-900'
+            }`}
+          >
+            <div className={`flex items-center ${isCollapsed ? 'justify-center' : 'gap-3'}`}>
+              <Icon name="sliders-horizontal" className={`w-5 h-5 ${activeTab === 'menu-manager' ? 'text-blue-600' : 'text-slate-400'}`} />
+              <span className={isCollapsed ? 'hidden' : 'inline'}>{menuManagerLabel}</span>
             </div>
           </button>
         )}
@@ -2551,6 +2611,7 @@ function Topbar({ user, activeTab, setActiveTab, onOpenMobileDrawer, onLogout, d
       case 'category-employees': return 'Quản lý danh mục - Công chức';
       case 'category-accounts': return 'Quản lý danh mục - Tài khoản';
       case 'settings': return 'Cài đặt hệ thống';
+      case 'menu-manager': return 'Quản lý Menu';
       default: return 'Dashboard';
     }
   };
@@ -2800,7 +2861,7 @@ function Topbar({ user, activeTab, setActiveTab, onOpenMobileDrawer, onLogout, d
 // ----------------------------------------------------------------------
 // 4. MOBILE DRAWER COMPONENT
 // ----------------------------------------------------------------------
-function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout }) {
+function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, menuAccess = null, onLogout }) {
   if (!isOpen) return null;
 
   const isAdmin = user?.role === 'ADMIN';
@@ -2813,7 +2874,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
   }, [activeTab]);
 
   const hasSecretAccess = canAccessSecretTasks(user);
-  const menuItems = [
+  const allMenuItems = [
     { id: 'dashboard', label: 'Dashboard', icon: 'layout-dashboard' },
     {
       id: 'doc-naming',
@@ -2825,13 +2886,31 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
     { id: 'kpi-assistant', label: 'Trợ lý chấm KPI', icon: 'clipboard-check' },
     { id: 'tasks', label: 'Quản lý công việc', icon: 'check-square' },
     { id: 'party-tasks', label: 'Quản lý Công việc Đảng', icon: 'flag' },
-    ...(hasSecretAccess ? [{ id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' }] : []),
+    { id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' },
     { id: 'leadership-tasks', label: 'Lãnh đạo giao việc', icon: 'badge-check' },
     { id: 'leadership-reports', label: 'Báo cáo Lãnh đạo giao', icon: 'file-bar-chart-2' },
     { id: 'kpi', label: 'Đánh giá công việc', icon: 'award' },
     { id: 'reports', label: 'Báo cáo tổng hợp', icon: 'bar-chart-3' },
     { id: 'schedule', label: 'Lịch công tác', icon: 'calendar' }
   ];
+  const menuItems = allMenuItems
+    .filter(item =>
+      menuAccess ? menuAccess.isVisibleInSidebar(item.id) : (item.id !== 'secret-tasks' || hasSecretAccess)
+    )
+    .map(item => {
+      if (!menuAccess) return item;
+      const customLabel = menuAccess.getMenuLabel(item.id, item.label);
+      if (customLabel && customLabel !== item.label) {
+        return { ...item, label: customLabel, labelLine1: null, labelLine2: null };
+      }
+      return item;
+    });
+  const showCategoriesMenu = menuAccess ? menuAccess.isVisibleInSidebar('categories') : isAdmin;
+  const showSettingsMenu = menuAccess ? menuAccess.isVisibleInSidebar('settings') : isAdmin;
+  const showMenuManagerMenu = isAdmin && (menuAccess ? menuAccess.isVisibleInSidebar('menu-manager') : true);
+  const categoriesLabel = menuAccess ? menuAccess.getMenuLabel('categories', 'Danh mục') : 'Danh mục';
+  const settingsLabel = menuAccess ? menuAccess.getMenuLabel('settings', 'Cài đặt hệ thống') : 'Cài đặt hệ thống';
+  const menuManagerLabel = menuAccess ? menuAccess.getMenuLabel('menu-manager', 'Quản lý Menu') : 'Quản lý Menu';
 
   const subMenuItems = [
     { id: 'category-departments', label: 'Phòng ban', icon: 'building-2' },
@@ -2900,7 +2979,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
             );
           })}
 
-          {isAdmin && (
+          {showCategoriesMenu && (
             <div className="pt-1">
               <button
                 type="button"
@@ -2911,7 +2990,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
               >
                 <div className="flex items-center gap-3">
                   <i data-lucide="folder-tree" className="w-5 h-5"></i>
-                  <span>Danh mục</span>
+                  <span>{categoriesLabel}</span>
                 </div>
                 <i data-lucide="chevron-down" className={`w-4 h-4 transition-transform duration-200 ${isCatOpen ? 'rotate-180' : ''}`}></i>
               </button>
@@ -2939,13 +3018,23 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
             </div>
           )}
 
-          {isAdmin && (
+          {showSettingsMenu && (
             <button
               onClick={() => { setActiveTab('settings'); onClose(); }}
               className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl font-medium text-sm ${activeTab === 'settings' ? 'bg-blue-50 text-blue-600 font-semibold' : 'text-slate-600'}`}
             >
               <i data-lucide="settings" className="w-5 h-5"></i>
-              <span>Cài đặt</span>
+              <span>{settingsLabel}</span>
+            </button>
+          )}
+
+          {showMenuManagerMenu && (
+            <button
+              onClick={() => { setActiveTab('menu-manager'); onClose(); }}
+              className={`w-full flex items-center gap-3 px-3 py-3 rounded-xl font-medium text-sm ${activeTab === 'menu-manager' ? 'bg-blue-50 text-blue-600 font-semibold' : 'text-slate-600'}`}
+            >
+              <i data-lucide="sliders-horizontal" className="w-5 h-5"></i>
+              <span>{menuManagerLabel}</span>
             </button>
           )}
         </nav>

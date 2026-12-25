@@ -24,6 +24,7 @@ const googleSheets = require('./googleSheets');
 const geminiService = require('./geminiService');
 const kpiGeminiService = require('./kpiGeminiService');
 const kpiDocxBuilder = require('./kpiDocxBuilder');
+const { registerMenuConfigRoutes } = require('./modules/menu-manager');
 
 const app = express();
 const PORT = process.env.PORT || 8080;
@@ -683,6 +684,9 @@ app.post('/api/ai/kpi-preview-html', (req, res) => {
     res.status(500).json({ success: false, error: err.message });
   }
 });
+
+// 13. Isolated Menu Manager Module API Routes (GET/PUT /api/menu-config)
+registerMenuConfigRoutes(app);
 
 // Static file serving & SPA fallback
 app.use(express.static(__dirname));
