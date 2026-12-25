@@ -239,7 +239,10 @@ const ROUTE_MAP = {
   '/cai-dat-he-thong': 'settings',
   '/cai-dat': 'settings',
   '/tro-ly-ai-dat-ten-van-ban': 'doc-naming',
-  '/tro-ly-ai-dat-ten': 'doc-naming'
+  '/tro-ly-ai-dat-ten': 'doc-naming',
+  '/tro-ly-cham-kpi': 'kpi-assistant',
+  '/cham-kpi': 'kpi-assistant',
+  '/kpi-assistant': 'kpi-assistant'
 };
 
 const TAB_TO_ROUTE = {
@@ -254,6 +257,7 @@ const TAB_TO_ROUTE = {
   'reports': '/bao-cao-tong-hop',
   'schedule': '/lich-cong-tac',
   'doc-naming': '/tro-ly-ai-dat-ten',
+  'kpi-assistant': '/tro-ly-cham-kpi',
   'categories': '/phong-ban',
   'category-departments': '/phong-ban',
   'category-leaders': '/danh-muc-lanh-dao',
@@ -1951,6 +1955,7 @@ function App() {
           {activeTab === 'reports' && <ReportsView tasks={visibleTasks} employees={employees} categories={categories} user={user} addToast={addToast} />}
           {activeTab === 'schedule' && <ScheduleView />}
           {activeTab === 'doc-naming' && <DocNamingView user={user} addToast={addToast} />}
+          {activeTab === 'kpi-assistant' && <KpiAssistantView user={user} addToast={addToast} />}
           {isAdmin && activeTab === 'categories' && (
             <CategoriesView
               subTab="category-agencies"
@@ -2234,6 +2239,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
       labelLine2: 'mã văn bản',
       icon: 'bot'
     },
+    { id: 'kpi-assistant', label: 'Trợ lý chấm KPI', icon: 'clipboard-check' },
     { id: 'tasks', label: 'Quản lý công việc', icon: 'check-square' },
     { id: 'party-tasks', label: 'Quản lý Công việc Đảng', icon: 'flag' },
     ...(hasSecretAccess ? [{ id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' }] : []),
@@ -2301,7 +2307,7 @@ function Sidebar({ activeTab, setActiveTab, user, onLogout, isCollapsed = false,
 
         {menuItems.map(item => {
           const active = activeTab === item.id;
-          const isDocNaming = item.id === 'doc-naming';
+          const isDocNaming = item.id === 'doc-naming' || item.id === 'kpi-assistant';
 
           return (
             <button
@@ -2536,6 +2542,7 @@ function Topbar({ user, activeTab, setActiveTab, onOpenMobileDrawer, onLogout, d
       case 'reports': return 'Báo cáo tổng hợp';
       case 'schedule': return 'Lịch công tác';
       case 'doc-naming': return 'Trợ lý AI định danh mã văn bản';
+      case 'kpi-assistant': return 'Trợ lý chấm KPI';
       case 'categories':
       case 'category-departments': return 'Quản lý danh mục - Phòng ban';
       case 'category-leaders': return 'Quản lý danh mục - Lãnh đạo';
@@ -2815,6 +2822,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
       labelLine2: 'mã văn bản',
       icon: 'bot'
     },
+    { id: 'kpi-assistant', label: 'Trợ lý chấm KPI', icon: 'clipboard-check' },
     { id: 'tasks', label: 'Quản lý công việc', icon: 'check-square' },
     { id: 'party-tasks', label: 'Quản lý Công việc Đảng', icon: 'flag' },
     ...(hasSecretAccess ? [{ id: 'secret-tasks', label: 'Quản lý VB Mật', icon: 'lock' }] : []),
@@ -2859,7 +2867,7 @@ function MobileDrawer({ isOpen, onClose, activeTab, setActiveTab, user, onLogout
         <nav className="flex-1 p-3 space-y-1 overflow-y-auto">
           {menuItems.map(item => {
             const active = activeTab === item.id;
-            const isDocNaming = item.id === 'doc-naming';
+            const isDocNaming = item.id === 'doc-naming' || item.id === 'kpi-assistant';
 
             return (
               <button
@@ -15308,6 +15316,1251 @@ function SecretTaskDetailModal({ task, isViewOnly, onClose, onOpenEditTask, onOp
           </div>
         </div>
       </div>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------
+// MODULE: TRỢ LÝ CHẤM KPI (AI CHATBOT + XUẤT MẪU 02, 3.1, 3.2 .DOCX A4 NGANG)
+// ----------------------------------------------------------------------
+function KpiAssistantGuideModal({ isOpen, onClose, systemInstruction }) {
+  if (!isOpen) return null;
+
+  const axesRef = [
+    { id: 1, title: 'Thực hiện các mục tiêu và nhiệm vụ chính trị được giao', max: '30 điểm' },
+    { id: 2, title: 'Cụ thể hóa, triển khai thực hiện các chương trình, đề án, kế hoạch, quy định', max: '15 điểm' },
+    { id: 3, title: 'Phát triển khoa học, công nghệ, đổi mới sáng tạo và chuyển đổi số', max: '10 điểm' },
+    { id: 4, title: 'Xây dựng Đảng và hệ thống chính trị trong sạch, vững mạnh; đoàn kết nội bộ; PCTN, lãng phí, tiêu cực', max: '5 điểm' },
+    { id: 5, title: 'Phát triển văn hóa, con người, bảo đảm an sinh xã hội, nâng cao đời sống nhân dân', max: '5 điểm' },
+    { id: 6, title: 'Củng cố quốc phòng, an ninh, giữ vững ổn định CT-XH, nâng cao hiệu quả đối ngoại và hội nhập quốc tế', max: '5 điểm' }
+  ];
+
+  return (
+    <div className="modal-backdrop">
+      <div className="modal-content max-w-4xl max-h-[88vh] flex flex-col">
+        <div className="modal-header">
+          <div className="flex items-center gap-2.5">
+            <div className="w-8 h-8 rounded-xl bg-indigo-100 text-indigo-700 flex items-center justify-center">
+              <Icon name="clipboard-check" className="w-4.5 h-4.5" />
+            </div>
+            <div>
+              <h3 className="font-bold text-slate-900 text-sm">Quy chuẩn chấm KPI & System Instruction cố định</h3>
+              <p className="text-[11px] text-slate-500">Quy định 366 & Hướng dẫn số 02-HD/ĐU ngày 06/7/2026 • UBND xã Định Mỹ</p>
+            </div>
+          </div>
+          <button type="button" onClick={onClose} className="p-1.5 rounded-lg text-slate-400 hover:bg-slate-100 cursor-pointer">
+            <Icon name="x" className="w-5 h-5" />
+          </button>
+        </div>
+
+        <div className="modal-body overflow-y-auto space-y-4 p-4 md:p-6 text-xs text-slate-700">
+          {/* 6 Axes Quick Reference */}
+          <div>
+            <h4 className="font-bold text-slate-900 uppercase text-[11px] mb-2 flex items-center gap-1.5">
+              <Icon name="layers" className="w-3.5 h-3.5 text-indigo-600" />
+              <span>Cơ cấu thang điểm 100 (Phần A: 30 điểm • Phần B: 06 Trục — 70 điểm)</span>
+            </h4>
+            <div className="overflow-x-auto border border-slate-200 rounded-xl">
+              <table className="w-full text-xs">
+                <thead className="bg-slate-50 border-b border-slate-200 text-slate-600">
+                  <tr>
+                    <th className="py-2 px-3 text-center w-16">Trục</th>
+                    <th className="py-2 px-3 text-left">Nội dung nhiệm vụ</th>
+                    <th className="py-2 px-3 text-center w-24">Điểm tối đa</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-slate-100">
+                  {axesRef.map(a => (
+                    <tr key={a.id} className="hover:bg-slate-50/70">
+                      <td className="py-2 px-3 text-center font-bold text-indigo-700">Trục {a.id}</td>
+                      <td className="py-2 px-3 text-slate-700">{a.title}</td>
+                      <td className="py-2 px-3 text-center font-bold text-slate-900">{a.max}</td>
+                    </tr>
+                  ))}
+                </tbody>
+              </table>
+            </div>
+          </div>
+
+          {/* Exact System Instruction */}
+          <div>
+            <h4 className="font-bold text-slate-900 uppercase text-[11px] mb-2 flex items-center gap-1.5">
+              <Icon name="shield-check" className="w-3.5 h-3.5 text-emerald-600" />
+              <span>Cấu hình System Instruction cố định đang áp dụng</span>
+            </h4>
+            <pre className="bg-slate-900 text-slate-100 rounded-xl p-4 text-[11px] leading-relaxed whitespace-pre-wrap font-mono max-h-80 overflow-y-auto border border-slate-800">
+              {systemInstruction || 'Đang tải cấu hình System Instruction...'}
+            </pre>
+          </div>
+        </div>
+
+        <div className="modal-footer">
+          <button type="button" onClick={onClose} className="btn-primary text-xs">Đã hiểu</button>
+        </div>
+      </div>
+    </div>
+  );
+}
+
+// ----------------------------------------------------------------------
+// ISOLATED COMPONENT: CHAT DOCUMENT PREVIEW CARD (CHỈ PHẠM VI TRỢ LÝ CHẤM KPI)
+// ----------------------------------------------------------------------
+function ChatDocumentPreview({ template, filename, label, kpiData, onDownload, isDownloading, defaultExpanded = true }) {
+  const [isCollapsed, setIsCollapsed] = useState(!defaultExpanded);
+  const [isFullscreen, setIsFullscreen] = useState(false);
+  const [isExportMenuOpen, setIsExportMenuOpen] = useState(false);
+  const [previewState, setPreviewState] = useState({ loading: false, html: '', error: '', resolvedName: filename || '' });
+  const [isAtBottom, setIsAtBottom] = useState(false);
+  const viewportRef = useRef(null);
+  const exportMenuRef = useRef(null);
+
+  // Close export dropdown on outside click
+  useEffect(() => {
+    function handleOutside(e) {
+      if (exportMenuRef.current && !exportMenuRef.current.contains(e.target)) {
+        setIsExportMenuOpen(false);
+      }
+    }
+    document.addEventListener('mousedown', handleOutside);
+    return () => document.removeEventListener('mousedown', handleOutside);
+  }, []);
+
+  // Close fullscreen on Escape
+  useEffect(() => {
+    if (!isFullscreen) return;
+    function handleKey(e) {
+      if (e.key === 'Escape') setIsFullscreen(false);
+    }
+    document.addEventListener('keydown', handleKey);
+    return () => document.removeEventListener('keydown', handleKey);
+  }, [isFullscreen]);
+
+  // Fetch rendered HTML directly from the generated .docx via backend endpoint
+  useEffect(() => {
+    if (isCollapsed || previewState.html || !kpiData) return;
+    let cancelled = false;
+    setPreviewState(prev => ({ ...prev, loading: true, error: '' }));
+
+    fetch('/api/ai/kpi-preview-html', {
+      method: 'POST',
+      headers: { 'Content-Type': 'application/json; charset=utf-8' },
+      body: JSON.stringify({ template, kpiData })
+    })
+      .then(async res => {
+        const data = await res.json().catch(() => ({}));
+        if (!res.ok || !data.success || !data.html) {
+          throw new Error(data.error || `Không thể tạo bản xem trước (HTTP ${res.status})`);
+        }
+        if (!cancelled) {
+          setPreviewState({
+            loading: false,
+            html: data.html,
+            error: '',
+            resolvedName: filename || data.filename || ''
+          });
+        }
+      })
+      .catch(err => {
+        if (!cancelled) {
+          setPreviewState({
+            loading: false,
+            html: '',
+            error: err.message || 'Không thể tải bản xem trước tài liệu.',
+            resolvedName: filename || ''
+          });
+        }
+      });
+
+    return () => { cancelled = true; };
+  }, [template, kpiData, isCollapsed]);
+
+  const handleViewportScroll = () => {
+    const el = viewportRef.current;
+    if (!el) return;
+    const atEnd = el.scrollTop + el.clientHeight >= el.scrollHeight - 24;
+    setIsAtBottom(atEnd);
+  };
+
+  const handleQuickScroll = () => {
+    const el = viewportRef.current;
+    if (!el) return;
+    if (isAtBottom) {
+      el.scrollTo({ top: 0, behavior: 'smooth' });
+    } else {
+      el.scrollTo({ top: el.scrollHeight, behavior: 'smooth' });
+    }
+  };
+
+  const handlePrintPdf = () => {
+    setIsExportMenuOpen(false);
+    if (!previewState.html) return;
+    try {
+      const printHtml = `<!DOCTYPE html>
+<html lang="vi">
+<head>
+  <meta charset="UTF-8" />
+  <title>${previewState.resolvedName || label || 'Bieu_mau_KPI'}</title>
+  <style>
+    @page { size: A4 landscape; margin: 10mm; }
+    body { margin: 0; padding: 0; background: #fff; color: #000; font-family: "Times New Roman", Times, serif; -webkit-print-color-adjust: exact; print-color-adjust: exact; }
+    .kpi-docx-sheet { font-family: "Times New Roman", Times, serif; color: #000; width: 100%; }
+    .kpi-docx-tbl { width: 100%; border-collapse: collapse; table-layout: fixed; margin: 4pt 0; }
+    .kpi-docx-tbl-grid th, .kpi-docx-tbl-grid td { border: 1px solid #000; padding: 3pt 4pt; word-wrap: break-word; overflow-wrap: break-word; }
+    .kpi-docx-tbl-plain td { border: none; padding: 2pt 4pt; }
+  </style>
+</head>
+<body>${previewState.html}</body>
+</html>`;
+
+      let iframe = document.getElementById('kpi-docx-print-iframe');
+      if (!iframe) {
+        iframe = document.createElement('iframe');
+        iframe.id = 'kpi-docx-print-iframe';
+        iframe.style.position = 'fixed';
+        iframe.style.right = '0';
+        iframe.style.bottom = '0';
+        iframe.style.width = '0';
+        iframe.style.height = '0';
+        iframe.style.border = '0';
+        document.body.appendChild(iframe);
+      }
+      const doc = iframe.contentWindow.document;
+      doc.open();
+      doc.write(printHtml);
+      doc.close();
+      setTimeout(() => {
+        iframe.contentWindow.focus();
+        iframe.contentWindow.print();
+      }, 250);
+    } catch (e) {
+      console.error('Print KPI PDF error:', e);
+    }
+  };
+
+  const displayFilename = (previewState.resolvedName || filename || label || template).replace(/\.docx$/i, '');
+
+  const scopedSheetStyles = `
+    .kpi-doc-preview-scope .kpi-docx-sheet {
+      font-family: "Times New Roman", Times, serif;
+      color: #0f172a;
+      background: #ffffff;
+      padding: 24px 28px;
+      min-width: ${template === 'mau31' ? '1060px' : '940px'};
+      box-sizing: border-box;
+      line-height: 1.32;
+    }
+    .kpi-doc-preview-scope .kpi-docx-tbl {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+      margin: 6px 0;
+    }
+    .kpi-doc-preview-scope .kpi-docx-tbl-grid th,
+    .kpi-doc-preview-scope .kpi-docx-tbl-grid td {
+      border: 1px solid #334155;
+      padding: 4px 5px;
+      word-wrap: break-word;
+      overflow-wrap: break-word;
+    }
+    .kpi-doc-preview-scope .kpi-docx-tbl-plain td {
+      border: none;
+      padding: 2px 6px;
+    }
+  `;
+
+  // Collapsed compact state (clicking re-opens inline preview)
+  if (isCollapsed && !isFullscreen) {
+    return (
+      <div className="rounded-xl bg-[#1e1f22] border border-slate-700/80 px-3.5 py-2.5 flex items-center justify-between gap-3 text-slate-100 shadow-xs">
+        <div className="flex items-center gap-2.5 min-w-0">
+          <div className="w-6 h-6 rounded-md bg-blue-600 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0 shadow-2xs">
+            W
+          </div>
+          <div className="min-w-0">
+            <div className="text-xs font-bold text-slate-100 truncate" title={displayFilename}>{displayFilename}</div>
+            <div className="text-[10px] text-slate-400 truncate">{label || 'Biểu mẫu KPI Word (.docx • A4 ngang)'}</div>
+          </div>
+        </div>
+        <div className="flex items-center gap-2 shrink-0">
+          <button
+            type="button"
+            onClick={() => setIsCollapsed(false)}
+            className="px-2.5 py-1 rounded-lg bg-white/10 hover:bg-white/20 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+          >
+            <Icon name="eye" className="w-3.5 h-3.5" />
+            <span>Xem trước</span>
+          </button>
+          <button
+            type="button"
+            disabled={isDownloading}
+            onClick={() => onDownload(template, kpiData, previewState.resolvedName || filename)}
+            className="px-2.5 py-1 rounded-lg bg-blue-600 hover:bg-blue-700 text-white text-[11px] font-semibold inline-flex items-center gap-1 transition-colors cursor-pointer"
+          >
+            <Icon name="download" className="w-3.5 h-3.5" />
+            <span>Tải .docx</span>
+          </button>
+        </div>
+      </div>
+    );
+  }
+
+  const cardHeader = (
+    <div className="px-3.5 py-2.5 bg-[#202124] border-b border-white/10 flex items-center justify-between gap-2 shrink-0">
+      <div className="flex items-center gap-2.5 min-w-0">
+        <div className="w-6 h-6 rounded-md bg-blue-600 text-white font-extrabold text-[11px] flex items-center justify-center shrink-0 shadow-2xs">
+          W
+        </div>
+        <span className="text-xs sm:text-sm font-semibold text-slate-100 truncate" title={displayFilename}>
+          {displayFilename}
+        </span>
+        <span className="hidden sm:inline-block text-[10px] font-medium px-2 py-0.5 rounded-full bg-white/10 text-slate-300 shrink-0">
+          A4 ngang
+        </span>
+      </div>
+
+      <div className="flex items-center gap-1.5 shrink-0">
+        {/* Export Dropdown Button */}
+        <div className="relative" ref={exportMenuRef}>
+          <button
+            type="button"
+            onClick={() => setIsExportMenuOpen(prev => !prev)}
+            className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-full bg-white/10 hover:bg-white/20 border border-white/15 text-white text-xs font-semibold transition-colors cursor-pointer"
+            title="Xuất / Tải tài liệu"
+          >
+            <Icon name="file-down" className="w-3.5 h-3.5" />
+            <span>Export</span>
+            <Icon name="chevron-down" className="w-3.5 h-3.5 opacity-80" />
+          </button>
+
+          {isExportMenuOpen && (
+            <div className="absolute right-0 mt-1.5 w-52 rounded-xl bg-[#2a2b2f] border border-white/15 shadow-2xl py-1.5 z-50 text-xs text-slate-100">
+              <button
+                type="button"
+                disabled={isDownloading}
+                onClick={() => {
+                  setIsExportMenuOpen(false);
+                  onDownload(template, kpiData, previewState.resolvedName || filename);
+                }}
+                className="w-full px-3 py-2 text-left hover:bg-white/10 flex items-center gap-2 transition-colors cursor-pointer"
+              >
+                <Icon name="file-text" className="w-4 h-4 text-blue-400 shrink-0" />
+                <div>
+                  <div className="font-semibold">Tải file Word (.docx)</div>
+                  <div className="text-[10px] text-slate-400">Chuẩn A4 ngang, khóa bảng</div>
+                </div>
+              </button>
+              <button
+                type="button"
+                disabled={!previewState.html}
+                onClick={handlePrintPdf}
+                className="w-full px-3 py-2 text-left hover:bg-white/10 flex items-center gap-2 transition-colors disabled:opacity-40 cursor-pointer"
+              >
+                <Icon name="printer" className="w-4 h-4 text-emerald-400 shrink-0" />
+                <div>
+                  <div className="font-semibold">In / Lưu PDF (A4 ngang)</div>
+                  <div className="text-[10px] text-slate-400">In trực tiếp hoặc xuất PDF</div>
+                </div>
+              </button>
+            </div>
+          )}
+        </div>
+
+        {/* Fullscreen / Expand Button */}
+        <button
+          type="button"
+          onClick={() => setIsFullscreen(prev => !prev)}
+          className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          title={isFullscreen ? 'Thu nhỏ khung xem trước' : 'Phóng to toàn màn hình'}
+        >
+          <Icon name={isFullscreen ? 'minimize-2' : 'maximize-2'} className="w-4 h-4" />
+        </button>
+
+        {/* Close / Collapse Button */}
+        <button
+          type="button"
+          onClick={() => {
+            if (isFullscreen) setIsFullscreen(false);
+            else setIsCollapsed(true);
+          }}
+          className="p-1.5 rounded-lg text-slate-300 hover:text-white hover:bg-white/10 transition-colors cursor-pointer"
+          title={isFullscreen ? 'Đóng chế độ toàn màn hình' : 'Thu gọn bản xem trước'}
+        >
+          <Icon name="x" className="w-4 h-4" />
+        </button>
+      </div>
+    </div>
+  );
+
+  const cardViewport = (
+    <div className={`relative bg-[#141517] kpi-doc-preview-scope ${isFullscreen ? 'flex-1 min-h-0 flex flex-col p-3 md:p-5' : 'p-2.5 md:p-3.5'}`}>
+      <style>{scopedSheetStyles}</style>
+
+      {previewState.loading ? (
+        <div className="bg-white/95 rounded-lg py-16 flex flex-col items-center justify-center gap-2.5 text-slate-600">
+          <Spinner className="w-5 h-5 text-indigo-600" />
+          <span className="text-xs font-medium">Đang kết xuất bản xem trước tài liệu A4 ngang...</span>
+        </div>
+      ) : previewState.error ? (
+        <div className="bg-slate-800/90 border border-slate-700 rounded-xl p-5 text-center space-y-3 text-slate-200">
+          <div className="text-xs text-amber-300 font-medium">
+            Không thể hiển thị bản xem trước trực tuyến ({previewState.error}). Bạn vẫn có thể tải trực tiếp file Word (.docx) bên dưới.
+          </div>
+          <button
+            type="button"
+            onClick={() => onDownload(template, kpiData, previewState.resolvedName || filename)}
+            className="btn-primary text-xs inline-flex items-center gap-1.5"
+          >
+            <Icon name="download" className="w-3.5 h-3.5" />
+            <span>Tải file Word (.docx)</span>
+          </button>
+        </div>
+      ) : (
+        <div
+          ref={viewportRef}
+          onScroll={handleViewportScroll}
+          className={`rounded-lg bg-white shadow-2xl overflow-auto ${isFullscreen ? 'flex-1 w-full max-w-[1320px] mx-auto' : 'max-h-[430px] w-full'}`}
+        >
+          <div dangerouslySetInnerHTML={{ __html: previewState.html }} />
+        </div>
+      )}
+
+      {/* Floating Quick Scroll Button matching reference UI */}
+      {!previewState.loading && !previewState.error && previewState.html && (
+        <button
+          type="button"
+          onClick={handleQuickScroll}
+          className="absolute bottom-5 left-1/2 -translate-x-1/2 w-8 h-8 rounded-full bg-[#202124]/90 hover:bg-[#111214] border border-white/20 text-white shadow-lg flex items-center justify-center transition-all hover:scale-105 cursor-pointer z-10"
+          title={isAtBottom ? 'Cuộn lên đầu trang' : 'Cuộn xuống cuối trang'}
+        >
+          <Icon name={isAtBottom ? 'arrow-up' : 'arrow-down'} className="w-4 h-4" />
+        </button>
+      )}
+    </div>
+  );
+
+  if (isFullscreen) {
+    return (
+      <div className="fixed inset-0 z-50 bg-black/80 backdrop-blur-xs p-2 md:p-5 flex flex-col">
+        <div className="flex-1 min-h-0 flex flex-col rounded-2xl bg-[#1e1f22] border border-slate-700 shadow-2xl overflow-hidden">
+          {cardHeader}
+          {cardViewport}
+        </div>
+      </div>
+    );
+  }
+
+  return (
+    <div className="rounded-2xl bg-[#1e1f22] border border-slate-700/90 shadow-lg overflow-hidden">
+      {cardHeader}
+      {cardViewport}
+    </div>
+  );
+}
+
+function KpiAssistantView({ user, addToast }) {
+  const userName = user?.name || 'Quản trị viên Hệ thống';
+  const userInitial = userName.charAt(0).toUpperCase() || 'Q';
+  const [isGuideOpen, setIsGuideOpen] = useState(false);
+  const [isConfirmClearOpen, setIsConfirmClearOpen] = useState(false);
+  const [systemInstruction, setSystemInstruction] = useState('');
+  const [downloadingKey, setDownloadingKey] = useState(null);
+  const [manualPreviewMap, setManualPreviewMap] = useState({});
+
+  const STORAGE_KEY = 'qlcv_kpi_assistant_messages';
+  const CONTEXT_KEY = 'qlcv_kpi_assistant_context';
+  const CLEARED_KEY = 'qlcv_kpi_assistant_cleared';
+
+  const WELCOME_MESSAGE = {
+    id: 'welcome-kpi-ai-msg',
+    sender: 'ai',
+    text: 'Xin chào! Tôi là **Trợ lý chấm KPI UBND xã Định Mỹ** (áp dụng Quy định 366 & Hướng dẫn số 02-HD/ĐU ngày 06/7/2026).\n\nHãy **đính kèm file Kế hoạch công tác cá nhân (Mẫu 01)** hoặc **Danh mục sản phẩm/công việc (Mẫu 02)** dạng `.docx`, `.xlsx`, `.pdf` rồi nhập lệnh (ví dụ: **`Tạo mẫu 02`**, **`Tạo mẫu 3.1 đạt 58 điểm`**, hoặc **`Tạo mẫu 3.1 và mẫu 3.2 Phần A 30, Phần B 58`**) để tự động tính toán khớp 100% và tải về file Word (`.docx`) khổ A4 ngang chuẩn khóa bảng.',
+    timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+  };
+
+  const [messages, setMessages] = useState(() => {
+    try {
+      const isCleared = localStorage.getItem(CLEARED_KEY);
+      if (isCleared === 'true') return [WELCOME_MESSAGE];
+      const saved = localStorage.getItem(STORAGE_KEY);
+      if (saved) {
+        const parsed = JSON.parse(saved);
+        if (Array.isArray(parsed) && parsed.length > 0) return parsed;
+      }
+    } catch (e) {}
+    return [WELCOME_MESSAGE];
+  });
+
+  const [kpiContext, setKpiContext] = useState(() => {
+    try {
+      const savedCtx = localStorage.getItem(CONTEXT_KEY);
+      if (savedCtx) return JSON.parse(savedCtx);
+    } catch (e) {}
+    return null;
+  });
+
+  const [inputPrompt, setInputPrompt] = useState('');
+  const [attachments, setAttachments] = useState([]);
+  const [isLoading, setIsLoading] = useState(false);
+  const fileInputRef = useRef(null);
+  const chatBottomRef = useRef(null);
+
+  const scrollToBottom = () => {
+    if (chatBottomRef.current) {
+      chatBottomRef.current.scrollIntoView({ behavior: 'smooth' });
+    }
+  };
+
+  useEffect(() => {
+    scrollToBottom();
+  }, [messages, isLoading]);
+
+  useEffect(() => {
+    fetch('/api/ai/kpi-config')
+      .then(r => r.json())
+      .then(d => {
+        if (d.success && d.systemInstruction) {
+          setSystemInstruction(d.systemInstruction);
+        }
+      })
+      .catch(() => {});
+  }, []);
+
+  useEffect(() => {
+    try {
+      if (messages.length > 0) {
+        localStorage.removeItem(CLEARED_KEY);
+        // Strip raw base64 data from saved attachments to keep localStorage lightweight
+        const compactMsgs = messages.map(m => ({
+          ...m,
+          attachments: m.attachments
+            ? m.attachments.map(a => ({ name: a.name, mimeType: a.mimeType, size: a.size }))
+            : undefined
+        }));
+        localStorage.setItem(STORAGE_KEY, JSON.stringify(compactMsgs));
+      }
+    } catch (e) {}
+  }, [messages]);
+
+  useEffect(() => {
+    try {
+      if (kpiContext) {
+        localStorage.setItem(CONTEXT_KEY, JSON.stringify(kpiContext));
+      } else {
+        localStorage.removeItem(CONTEXT_KEY);
+      }
+    } catch (e) {}
+  }, [kpiContext]);
+
+  const handleConfirmClearChat = () => {
+    try {
+      localStorage.removeItem(STORAGE_KEY);
+      localStorage.removeItem(CONTEXT_KEY);
+      localStorage.setItem(CLEARED_KEY, 'true');
+    } catch (e) {}
+    setMessages([WELCOME_MESSAGE]);
+    setKpiContext(null);
+    setAttachments([]);
+    setIsConfirmClearOpen(false);
+    if (addToast) addToast('success', 'Đã làm mới phiên', 'Đã xóa lịch sử hội thoại và dữ liệu phiên Trợ lý chấm KPI.');
+  };
+
+  const presetCards = [
+    {
+      icon: 'file-spreadsheet',
+      badge: 'Phụ lục 01',
+      title: 'Tạo mẫu 02',
+      desc: 'Trích xuất đầu việc từ file đã tải lên, tính điểm CV & hệ số quy đổi và xuất Mẫu 02 (.docx)',
+      prompt: 'Tạo mẫu 02'
+    },
+    {
+      icon: 'calculator',
+      badge: '58/70đ',
+      title: 'Tạo mẫu 3.1 đạt 58 điểm',
+      desc: 'Tính ngược 6 trục khớp tuyệt đối 58/70 điểm và xuất Mẫu 3.1 (.docx 15 cột A4 ngang)',
+      prompt: 'Tạo mẫu 3.1 đạt 58 điểm'
+    },
+    {
+      icon: 'files',
+      badge: 'Khớp 100%',
+      title: 'Tạo gộp Mẫu 3.1 & 3.2 (88đ)',
+      desc: 'Xuất đồng thời Mẫu 3.1 và Mẫu 3.2 (Phần A 30 điểm, Phần B 58 điểm, Tổng 88 điểm)',
+      prompt: 'Tạo mẫu 3.1 và mẫu 3.2 với Phần A 30 điểm, Phần B 58 điểm (tổng 88 điểm)'
+    },
+    {
+      icon: 'book-open',
+      badge: 'QĐ 366',
+      title: 'Xem quy chuẩn & Prompt',
+      desc: 'Xem bảng 6 trục điểm tối đa và System Instruction cố định của Trợ lý chấm KPI',
+      action: 'guide'
+    }
+  ];
+
+  const handlePaste = (e) => {
+    const clipboardData = e.clipboardData || window.clipboardData;
+    if (!clipboardData || !clipboardData.items) return;
+
+    const items = Array.from(clipboardData.items);
+    for (const item of items) {
+      if (item.type && item.type.startsWith('image/')) {
+        e.preventDefault();
+        const file = item.getAsFile();
+        if (!file) continue;
+        if (file.size > 20 * 1024 * 1024) {
+          if (addToast) addToast('danger', 'Ảnh quá lớn', 'Dung lượng tối đa cho phép là 20MB.');
+          return;
+        }
+        const reader = new FileReader();
+        reader.onload = (evt) => {
+          const result = evt.target.result;
+          const base64Data = result.split(',')[1] || '';
+          setAttachments(prev => [
+            ...prev,
+            {
+              name: `Clipboard_KPI_${Date.now()}.png`,
+              mimeType: file.type || 'image/png',
+              data: base64Data,
+              previewUrl: result,
+              size: (file.size / 1024).toFixed(1) + ' KB'
+            }
+          ]);
+        };
+        reader.readAsDataURL(file);
+      }
+    }
+  };
+
+  const handleFileUpload = (e) => {
+    const files = Array.from(e.target.files || []);
+    if (!files.length) return;
+
+    files.forEach(file => {
+      if (file.size > 25 * 1024 * 1024) {
+        if (addToast) addToast('danger', 'Tệp quá lớn', `Tệp "${file.name}" vượt quá giới hạn 25MB.`);
+        return;
+      }
+
+      const reader = new FileReader();
+      reader.onload = (evt) => {
+        const result = evt.target.result;
+        const base64Data = result.split(',')[1] || '';
+        const lower = file.name.toLowerCase();
+        let mimeType = file.type;
+        if (!mimeType) {
+          if (lower.endsWith('.docx')) mimeType = 'application/vnd.openxmlformats-officedocument.wordprocessingml.document';
+          else if (lower.endsWith('.xlsx')) mimeType = 'application/vnd.openxmlformats-officedocument.spreadsheetml.sheet';
+          else if (lower.endsWith('.pdf')) mimeType = 'application/pdf';
+          else mimeType = 'text/plain';
+        }
+
+        setAttachments(prev => [
+          ...prev,
+          {
+            name: file.name,
+            mimeType,
+            data: base64Data,
+            previewUrl: mimeType.startsWith('image/') ? result : null,
+            size: (file.size / 1024).toFixed(1) + ' KB'
+          }
+        ]);
+      };
+      reader.readAsDataURL(file);
+    });
+
+    if (fileInputRef.current) fileInputRef.current.value = '';
+  };
+
+  const removeAttachment = (index) => {
+    setAttachments(prev => prev.filter((_, i) => i !== index));
+  };
+
+  const handleDownloadDocx = async (template, kpiDataPayload, preferredFilename) => {
+    const targetData = kpiDataPayload || kpiContext;
+    if (!targetData) {
+      if (addToast) addToast('warning', 'Thiếu dữ liệu', 'Chưa có dữ liệu KPI để xuất file .docx.');
+      return;
+    }
+    const key = `${template}-${preferredFilename || Date.now()}`;
+    setDownloadingKey(key);
+    try {
+      const res = await fetch('/api/ai/kpi-export-docx', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({ template, kpiData: targetData })
+      });
+      if (!res.ok) {
+        const err = await res.json().catch(() => ({}));
+        throw new Error(err.error || `HTTP ${res.status}`);
+      }
+      const blob = await res.blob();
+      const url = window.URL.createObjectURL(blob);
+      const a = document.createElement('a');
+      a.href = url;
+      const defaultName = template === 'mau02'
+        ? 'Mau_02_Danh_muc_san_pham.docx'
+        : template === 'mau31'
+          ? 'Mau_3.1_Bang_cham_diem_KPI.docx'
+          : 'Mau_3.2_Ban_tu_danh_gia_xep_loai.docx';
+      a.download = preferredFilename || defaultName;
+      document.body.appendChild(a);
+      a.click();
+      window.URL.revokeObjectURL(url);
+      a.remove();
+      if (addToast) addToast('success', 'Tải file thành công', `Đã xuất file Word (${a.download}) khổ A4 ngang chuẩn khóa bảng!`);
+    } catch (err) {
+      console.error('Download KPI docx error:', err);
+      if (addToast) addToast('danger', 'Lỗi xuất file .docx', err.message || 'Không thể tải xuống file Word.');
+    } finally {
+      setDownloadingKey(null);
+    }
+  };
+
+  const handleSendMessage = async (customPrompt) => {
+    const promptToSend = typeof customPrompt === 'string' ? customPrompt : inputPrompt;
+    if (!promptToSend.trim() && attachments.length === 0) return;
+
+    const userMessage = {
+      id: Date.now().toString(),
+      sender: 'user',
+      text: promptToSend || `Đã tải lên ${attachments.length} tệp để phân tích và lập biểu mẫu KPI.`,
+      attachments: [...attachments],
+      timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+    };
+
+    setMessages(prev => [...prev, userMessage]);
+    setInputPrompt('');
+    const currentAttachments = [...attachments];
+    setAttachments([]);
+    setIsLoading(true);
+
+    try {
+      const historyPayload = messages.slice(-8).map(m => ({
+        sender: m.sender,
+        text: m.text
+      }));
+
+      const res = await fetch('/api/ai/kpi-assistant', {
+        method: 'POST',
+        headers: { 'Content-Type': 'application/json; charset=utf-8' },
+        body: JSON.stringify({
+          prompt: promptToSend,
+          attachments: currentAttachments.map(a => ({ name: a.name, mimeType: a.mimeType, data: a.data })),
+          history: historyPayload,
+          kpiContext: kpiContext
+        })
+      });
+
+      const data = await res.json();
+      if (data.success && data.text) {
+        if (data.kpiData) {
+          setKpiContext(data.kpiData);
+        }
+        setMessages(prev => [
+          ...prev,
+          {
+            id: (Date.now() + 1).toString(),
+            sender: 'ai',
+            text: data.text,
+            model: data.model,
+            kpiData: data.kpiData || null,
+            generatedFiles: Array.isArray(data.generatedFiles) ? data.generatedFiles : [],
+            timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+          }
+        ]);
+      } else {
+        throw new Error(data.error || 'Không nhận được phản hồi từ Trợ lý chấm KPI');
+      }
+    } catch (err) {
+      console.error('Error KPI assistant call:', err);
+      setMessages(prev => [
+        ...prev,
+        {
+          id: (Date.now() + 1).toString(),
+          sender: 'ai',
+          text: `⚠️ **Lỗi xử lý**: ${err.message}. Vui lòng thử lại hoặc kiểm tra định dạng tệp tải lên.`,
+          timestamp: new Date().toLocaleTimeString('vi-VN', { hour: '2-digit', minute: '2-digit' })
+        }
+      ]);
+      if (addToast) addToast('danger', 'Lỗi xử lý KPI', err.message);
+    } finally {
+      setIsLoading(false);
+    }
+  };
+
+  const fmtViScore = (num) => {
+    if (num === null || num === undefined || Number.isNaN(Number(num))) return '--';
+    return Number(num).toFixed(2).replace('.', ',');
+  };
+
+  const fmtViPct = (ratio) => {
+    const pct = Math.round(Number(ratio || 0) * 10000) / 100;
+    return `${String(pct).replace('.', ',')}%`;
+  };
+
+  const getFileBadge = (name) => {
+    const lower = String(name || '').toLowerCase();
+    if (lower.endsWith('.docx') || lower.endsWith('.doc')) return { tag: 'DOCX', color: 'bg-blue-100 text-blue-700' };
+    if (lower.endsWith('.xlsx') || lower.endsWith('.xls') || lower.endsWith('.csv')) return { tag: 'XLSX', color: 'bg-emerald-100 text-emerald-700' };
+    if (lower.endsWith('.pdf')) return { tag: 'PDF', color: 'bg-rose-100 text-rose-700' };
+    return { tag: 'FILE', color: 'bg-slate-100 text-slate-700' };
+  };
+
+  const renderAiBody = (msg) => {
+    const textHtml = (window.marked && typeof window.marked.parse === 'function')
+      ? window.marked.parse(msg.text || '')
+      : null;
+
+    return (
+      <div className="space-y-4">
+        {textHtml ? (
+          <div className="prose prose-slate prose-sm max-w-none" dangerouslySetInnerHTML={{ __html: textHtml }} />
+        ) : (
+          <p className="whitespace-pre-wrap text-sm text-slate-800">{msg.text}</p>
+        )}
+
+        {/* Bảng tóm tắt 6 trục ngay trong khung chat */}
+        {msg.kpiData && Array.isArray(msg.kpiData.axes) && (
+          <div className="rounded-xl border border-indigo-200/80 bg-indigo-50/30 overflow-hidden">
+            <div className="px-3.5 py-2.5 bg-indigo-50/90 border-b border-indigo-200/70 flex flex-wrap items-center justify-between gap-2">
+              <div className="flex items-center gap-2">
+                <Icon name="bar-chart-3" className="w-4 h-4 text-indigo-700" />
+                <span className="text-xs font-bold text-indigo-950">
+                  Bảng tóm tắt KPI 06 Trục — {msg.kpiData.person?.ho_ten || 'Cá nhân'} ({msg.kpiData.person?.ky_danh_gia || ''})
+                </span>
+              </div>
+              <span className="text-[11px] font-bold px-2 py-0.5 rounded-full bg-emerald-100 text-emerald-700 border border-emerald-200">
+                Tổng: {fmtViScore(msg.kpiData.totalScore)}/100đ • {msg.kpiData.classification}
+              </span>
+            </div>
+
+            <div className="overflow-x-auto">
+              <table className="w-full text-xs">
+                <thead className="bg-white/90 text-slate-600 border-b border-indigo-100">
+                  <tr>
+                    <th className="py-2 px-2.5 text-center w-16">Trục</th>
+                    <th className="py-2 px-2.5 text-left">Nội dung trục nhiệm vụ</th>
+                    <th className="py-2 px-2.5 text-center w-16">Đầu việc</th>
+                    <th className="py-2 px-2.5 text-center w-20">KPI (%)</th>
+                    <th className="py-2 px-2.5 text-center w-20">Tối đa</th>
+                    <th className="py-2 px-2.5 text-center w-20">Điểm đạt</th>
+                  </tr>
+                </thead>
+                <tbody className="divide-y divide-indigo-100/70 bg-white">
+                  {msg.kpiData.axes.map(axis => (
+                    <tr key={axis.index} className="hover:bg-slate-50/60">
+                      <td className="py-1.5 px-2.5 text-center font-bold text-indigo-700">Trục {axis.index}</td>
+                      <td className="py-1.5 px-2.5 text-slate-700">{axis.shortTitle}</td>
+                      <td className="py-1.5 px-2.5 text-center font-mono text-slate-600">{axis.taskCount}</td>
+                      <td className="py-1.5 px-2.5 text-center font-semibold text-blue-700">{fmtViPct(axis.kpiRatio)}</td>
+                      <td className="py-1.5 px-2.5 text-center font-mono text-slate-500">{fmtViScore(axis.maxPoints)}</td>
+                      <td className="py-1.5 px-2.5 text-center font-bold text-slate-900">{fmtViScore(axis.achievedPoints)}</td>
+                    </tr>
+                  ))}
+                  <tr className="bg-slate-50 font-bold text-slate-800">
+                    <td colSpan={2} className="py-2 px-2.5 text-right">Tổng điểm Phần B (06 Trục):</td>
+                    <td className="py-2 px-2.5 text-center font-mono">{msg.kpiData.grandTotals?.col3 || 0}</td>
+                    <td className="py-2 px-2.5 text-center text-blue-700">{fmtViPct(msg.kpiData.grandTotals?.kpiRatio)}</td>
+                    <td className="py-2 px-2.5 text-center font-mono">70,00</td>
+                    <td className="py-2 px-2.5 text-center text-blue-700">{fmtViScore(msg.kpiData.totalPartB)}</td>
+                  </tr>
+                  <tr className="bg-slate-50/70 font-semibold text-slate-700">
+                    <td colSpan={4} className="py-1.5 px-2.5 text-right">Điểm Phần A (Nhóm tiêu chí chung):</td>
+                    <td className="py-1.5 px-2.5 text-center font-mono">30,00</td>
+                    <td className="py-1.5 px-2.5 text-center">{fmtViScore(msg.kpiData.totalPartA)}</td>
+                  </tr>
+                  <tr className="bg-indigo-50 font-extrabold text-indigo-950">
+                    <td colSpan={4} className="py-2 px-2.5 text-right">TỔNG ĐIỂM TỰ ĐÁNH GIÁ (A + B):</td>
+                    <td className="py-2 px-2.5 text-center font-mono">100,00</td>
+                    <td className="py-2 px-2.5 text-center text-rose-700">{fmtViScore(msg.kpiData.totalScore)}</td>
+                  </tr>
+                </tbody>
+              </table>
+            </div>
+
+            {/* Khu vực tải file .docx A4 ngang chuẩn khóa bảng */}
+            <div className="p-3 bg-white border-t border-indigo-100 space-y-2">
+              <div className="flex items-center justify-between flex-wrap gap-2">
+                <span className="text-[11px] font-bold text-slate-600 uppercase flex items-center gap-1.5">
+                  <Icon name="file-down" className="w-3.5 h-3.5 text-blue-600" />
+                  <span>Xuất & tải file Word (.docx — Khổ A4 ngang, Times New Roman, khóa khung bảng)</span>
+                </span>
+                {msg.kpiData.mathVerified && (
+                  <span className="text-[10px] font-semibold text-emerald-700 bg-emerald-50 border border-emerald-200 px-2 py-0.5 rounded">
+                    ✓ Đã kiểm chứng khớp số liệu 100%
+                  </span>
+                )}
+              </div>
+
+              <div className="grid grid-cols-1 sm:grid-cols-3 gap-2">
+                {[
+                  { id: 'mau02', title: 'Mẫu số 02 (.docx)', sub: 'Danh mục sản phẩm (10 cột)', accent: 'border-blue-200 bg-blue-50/70 text-blue-800' },
+                  { id: 'mau31', title: 'Mẫu số 3.1 (.docx)', sub: 'Bảng chấm điểm KPI (15 cột)', accent: 'border-indigo-200 bg-indigo-50/70 text-indigo-800' },
+                  { id: 'mau32', title: 'Mẫu số 3.2 (.docx)', sub: 'Bản tự đánh giá & xếp loại', accent: 'border-emerald-200 bg-emerald-50/70 text-emerald-800' }
+                ].map(btn => {
+                  const matchedGen = (msg.generatedFiles || []).find(f => f.template === btn.id);
+                  const isBusy = downloadingKey && downloadingKey.startsWith(`${btn.id}-`);
+                  const manualKey = `${msg.id}:${btn.id}`;
+                  const isPreviewOpen = Boolean(matchedGen || manualPreviewMap[manualKey]);
+                  return (
+                    <div
+                      key={btn.id}
+                      className={`flex items-center justify-between gap-2 px-3 py-2 rounded-xl border transition-all shadow-2xs ${btn.accent} ${matchedGen ? 'ring-1 ring-offset-1 ring-indigo-300' : ''}`}
+                    >
+                      <div className="min-w-0 flex-1">
+                        <div className="text-xs font-bold truncate">{btn.title}</div>
+                        <div className="text-[10px] opacity-80 truncate">{matchedGen ? matchedGen.filename : btn.sub}</div>
+                      </div>
+                      <div className="flex items-center gap-1 shrink-0">
+                        {!matchedGen && (
+                          <button
+                            type="button"
+                            onClick={() => setManualPreviewMap(prev => ({ ...prev, [manualKey]: !prev[manualKey] }))}
+                            className={`p-1.5 rounded-lg border transition-colors cursor-pointer ${
+                              isPreviewOpen
+                                ? 'bg-slate-900 text-white border-slate-900'
+                                : 'bg-white/80 hover:bg-white text-slate-700 border-slate-300/70'
+                            }`}
+                            title={isPreviewOpen ? 'Ẩn thẻ xem trước' : `Xem trước ${btn.title}`}
+                          >
+                            <Icon name="eye" className="w-3.5 h-3.5" />
+                          </button>
+                        )}
+                        <button
+                          type="button"
+                          disabled={Boolean(downloadingKey)}
+                          onClick={() => handleDownloadDocx(btn.id, msg.kpiData, matchedGen?.filename)}
+                          className="p-1.5 rounded-lg bg-white/90 hover:bg-white border border-slate-300/70 transition-colors cursor-pointer"
+                          title={`Tải xuống ${btn.title}`}
+                        >
+                          {isBusy ? (
+                            <Spinner className="w-3.5 h-3.5" />
+                          ) : (
+                            <Icon name="download" className="w-3.5 h-3.5" />
+                          )}
+                        </button>
+                      </div>
+                    </div>
+                  );
+                })}
+              </div>
+            </div>
+          </div>
+        )}
+
+        {/* Inline Document Preview Cards ngay trong khung chat */}
+        {msg.kpiData && (() => {
+          const previewItems = [];
+          const seen = new Set();
+          (msg.generatedFiles || []).forEach(f => {
+            if (!seen.has(f.template)) {
+              seen.add(f.template);
+              previewItems.push({ template: f.template, filename: f.filename, label: f.label });
+            }
+          });
+          ['mau02', 'mau31', 'mau32'].forEach(tpl => {
+            if (!seen.has(tpl) && manualPreviewMap[`${msg.id}:${tpl}`]) {
+              seen.add(tpl);
+              const metaMap = {
+                mau02: 'Mẫu số 02 - Danh mục sản phẩm/công việc',
+                mau31: 'Mẫu số 3.1 - Bảng chấm điểm KPI cá nhân',
+                mau32: 'Mẫu số 3.2 - Bản tự đánh giá, chấm điểm & xếp loại'
+              };
+              previewItems.push({ template: tpl, filename: '', label: metaMap[tpl] });
+            }
+          });
+
+          if (previewItems.length === 0) return null;
+
+          return (
+            <div className="space-y-3">
+              {previewItems.map(item => (
+                <ChatDocumentPreview
+                  key={`${msg.id}-preview-${item.template}`}
+                  template={item.template}
+                  filename={item.filename}
+                  label={item.label}
+                  kpiData={msg.kpiData}
+                  onDownload={handleDownloadDocx}
+                  isDownloading={Boolean(downloadingKey && downloadingKey.startsWith(`${item.template}-`))}
+                  defaultExpanded={true}
+                />
+              ))}
+            </div>
+          );
+        })()}
+      </div>
+    );
+  };
+
+  return (
+    <div
+      className="flex flex-col h-[calc(100vh-5.5rem)] max-w-6xl mx-auto bg-white rounded-2xl shadow-[0_10px_25px_-5px_rgba(0,0,0,0.08),0_8px_10px_-6px_rgba(0,0,0,0.04)] border border-slate-200/90 overflow-hidden"
+      onPaste={handlePaste}
+    >
+      {/* 1. MASTER HEADER BANNER */}
+      <div className="bg-[#18224b] text-white p-3.5 md:p-4 shrink-0 border-b border-indigo-900/40">
+        <div className="flex flex-wrap items-center justify-between gap-3">
+          <div className="flex items-center gap-3">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600/90 backdrop-blur-xs flex items-center justify-center shadow-xs text-white shrink-0">
+              <Icon name="clipboard-check" className="w-5 h-5 text-white" />
+            </div>
+            <div>
+              <div className="flex items-center gap-2 flex-wrap">
+                <h2 className="font-extrabold text-white text-sm md:text-base uppercase tracking-tight">TRỢ LÝ CHẤM KPI CÁ NHÂN</h2>
+                <span className="px-2.5 py-0.5 rounded-full text-[11px] font-bold bg-emerald-500/20 text-emerald-300 border border-emerald-400/40">
+                  Quy định 366 • HD 02-HD/ĐU
+                </span>
+                {kpiContext && kpiContext.person?.ho_ten && (
+                  <span className="px-2 py-0.5 rounded-full text-[11px] font-semibold bg-blue-500/20 text-blue-200 border border-blue-400/30">
+                    Hồ sơ: {kpiContext.person.ho_ten}
+                  </span>
+                )}
+              </div>
+              <p className="text-[11px] md:text-xs text-blue-200/80 mt-0.5">
+                UBND XÃ ĐỊNH MỸ, TỈNH AN GIANG • PHÂN LOẠI 06 TRỤC & XUẤT FILE WORD (.DOCX) MẪU 02, 3.1, 3.2
+              </p>
+            </div>
+          </div>
+
+          {/* Action Buttons */}
+          <div className="flex items-center gap-2">
+            <button
+              type="button"
+              onClick={() => setIsGuideOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-white/10 hover:bg-white/20 border border-white/20 text-white text-xs font-semibold backdrop-blur-xs transition-all shadow-2xs cursor-pointer"
+            >
+              <Icon name="book-open" className="w-4 h-4" />
+              <span>Quy chuẩn & System Instruction</span>
+            </button>
+
+            <button
+              type="button"
+              onClick={() => setIsConfirmClearOpen(true)}
+              className="inline-flex items-center gap-1.5 px-3 py-1.5 rounded-xl bg-red-500/20 hover:bg-red-600/40 border border-red-400/30 text-white text-xs font-semibold backdrop-blur-xs transition-all shadow-2xs cursor-pointer"
+              title="Làm mới phiên làm việc"
+            >
+              <Icon name="rotate-ccw" className="w-4 h-4" />
+              <span>Làm mới phiên</span>
+            </button>
+          </div>
+        </div>
+      </div>
+
+      {/* 2. CHAT MESSAGES BODY */}
+      <div className="flex-1 overflow-y-auto space-y-4 p-4 bg-slate-50/60">
+        {messages.map((msg) => {
+          const isUser = msg.sender === 'user';
+
+          return (
+            <div
+              key={msg.id}
+              className={`flex items-start gap-3 ${isUser ? 'flex-row-reverse' : 'flex-row'} max-w-5xl ${isUser ? 'ml-auto' : 'mr-auto'}`}
+            >
+              <div className={`w-9 h-9 rounded-xl flex items-center justify-center text-xs font-bold shrink-0 shadow-2xs ${isUser ? 'bg-[#3b59df] text-white' : 'bg-indigo-600 text-white'}`}>
+                {isUser ? (
+                  <span className="text-sm font-extrabold">{userInitial}</span>
+                ) : (
+                  <Icon name="clipboard-check" className="w-5 h-5 text-white" />
+                )}
+              </div>
+
+              <div
+                className={`flex-1 rounded-2xl p-4 shadow-2xs min-w-0 ${
+                  isUser
+                    ? 'bg-[#3b59df] text-white rounded-tr-xs'
+                    : 'bg-white border border-slate-200/90 text-slate-800 rounded-tl-xs'
+                }`}
+              >
+                <div className={`flex items-center justify-between text-xs mb-2 ${isUser ? 'text-blue-100' : 'text-slate-400'}`}>
+                  <span className="font-semibold">{isUser ? userName : 'Trợ lý chấm KPI Định Mỹ'}</span>
+                  <span className="text-[11px]">{msg.timestamp}</span>
+                </div>
+
+                {isUser && msg.attachments && msg.attachments.length > 0 && (
+                  <div className="mb-3 flex flex-wrap gap-2">
+                    {msg.attachments.map((att, idx) => (
+                      <div key={idx} className="flex items-center gap-2 bg-blue-700/60 rounded-lg px-2.5 py-1.5 text-xs text-white">
+                        {att.previewUrl ? (
+                          <img src={att.previewUrl} alt={att.name} className="w-8 h-8 object-cover rounded" />
+                        ) : (
+                          <Icon name="file-text" className="w-4 h-4 text-blue-200 shrink-0" />
+                        )}
+                        <span className="truncate max-w-[200px] font-medium">{att.name}</span>
+                        {att.size && <span className="text-[10px] opacity-80">({att.size})</span>}
+                      </div>
+                    ))}
+                  </div>
+                )}
+
+                {isUser ? (
+                  <p className="whitespace-pre-wrap text-sm leading-relaxed">{msg.text}</p>
+                ) : (
+                  renderAiBody(msg)
+                )}
+              </div>
+            </div>
+          );
+        })}
+
+        {isLoading && (
+          <div className="flex items-start gap-3 max-w-xl">
+            <div className="w-9 h-9 rounded-xl bg-indigo-600 text-white flex items-center justify-center shrink-0 shadow-2xs">
+              <Icon name="clipboard-check" className="w-5 h-5 animate-pulse" />
+            </div>
+            <div className="bg-white border border-slate-200/90 rounded-2xl rounded-tl-xs p-4 shadow-2xs flex items-center gap-3">
+              <Spinner className="w-4 h-4 text-indigo-600" />
+              <span className="text-xs font-medium text-slate-600 animate-pulse">
+                Đang đọc tệp kế hoạch, tính hệ số quy đổi 06 trục và tạo biểu mẫu Word (.docx)...
+              </span>
+            </div>
+          </div>
+        )}
+
+        <div ref={chatBottomRef} />
+      </div>
+
+      {/* 3. FOOTER CONTROLS & FILE UPLOAD + INPUT BAR */}
+      <div className="bg-white border-t border-slate-200/80 p-3 shrink-0 space-y-2">
+        {/* Preset Quick Action Cards */}
+        <div className="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-2">
+          {presetCards.map((card, idx) => (
+            <div
+              key={idx}
+              onClick={() => {
+                if (card.action === 'guide') setIsGuideOpen(true);
+                else if (card.prompt) handleSendMessage(card.prompt);
+              }}
+              className="group py-1.5 px-2.5 rounded-lg border border-slate-200/80 bg-slate-50/70 hover:border-indigo-500 hover:bg-indigo-50/60 shadow-2xs transition-all cursor-pointer flex items-center gap-2"
+              title={card.desc}
+            >
+              <div className="w-6 h-6 rounded-md bg-white text-indigo-600 font-bold flex items-center justify-center shrink-0 group-hover:bg-indigo-600 group-hover:text-white transition-colors border border-indigo-100/80 shadow-2xs">
+                <Icon name={card.icon} className="w-3.5 h-3.5" />
+              </div>
+              <div className="min-w-0 flex-1 flex items-center justify-between gap-1">
+                <h4 className="font-bold text-slate-800 text-[11px] truncate group-hover:text-indigo-700 transition-colors">
+                  {card.title}
+                </h4>
+                <span className="text-[9px] font-semibold text-slate-400 shrink-0">
+                  {card.badge}
+                </span>
+              </div>
+            </div>
+          ))}
+        </div>
+
+        {/* Attachments Preview Area */}
+        {attachments.length > 0 && (
+          <div className="bg-indigo-50/70 p-2 rounded-xl border border-indigo-200/80 flex items-center gap-2.5 overflow-x-auto">
+            <span className="text-xs font-bold text-indigo-800 shrink-0">Tệp đính kèm ({attachments.length}):</span>
+            {attachments.map((att, idx) => {
+              const badge = getFileBadge(att.name);
+              return (
+                <div key={idx} className="relative flex items-center gap-2 bg-white border border-slate-300 rounded-lg px-2.5 py-1 text-xs text-slate-700 shrink-0">
+                  {att.previewUrl ? (
+                    <img src={att.previewUrl} alt={att.name} className="w-7 h-7 object-cover rounded" />
+                  ) : (
+                    <span className={`text-[9px] font-extrabold px-1.5 py-0.5 rounded ${badge.color}`}>{badge.tag}</span>
+                  )}
+                  <div className="min-w-0">
+                    <p className="font-semibold truncate max-w-[150px]">{att.name}</p>
+                    <span className="text-[10px] text-slate-400">{att.size}</span>
+                  </div>
+                  <button
+                    type="button"
+                    onClick={() => removeAttachment(idx)}
+                    className="ml-1 text-slate-400 hover:text-red-600 transition-colors p-0.5 rounded cursor-pointer"
+                  >
+                    <Icon name="x" className="w-3.5 h-3.5" />
+                  </button>
+                </div>
+              );
+            })}
+          </div>
+        )}
+
+        {/* Input Bar Form */}
+        <form
+          onSubmit={(e) => {
+            e.preventDefault();
+            handleSendMessage();
+          }}
+          className="flex items-center gap-2 bg-slate-50/80 rounded-2xl p-2 border border-slate-200/90 focus-within:border-indigo-500 focus-within:bg-white focus-within:ring-2 focus-within:ring-indigo-100 transition-all shadow-2xs"
+        >
+          <input
+            type="file"
+            ref={fileInputRef}
+            onChange={handleFileUpload}
+            accept=".docx,.doc,.xlsx,.xls,.csv,.pdf,.txt,image/*"
+            multiple
+            className="hidden"
+          />
+
+          <button
+            type="button"
+            onClick={() => fileInputRef.current && fileInputRef.current.click()}
+            className="px-3 h-9 rounded-xl bg-white hover:bg-indigo-50 text-indigo-700 border border-indigo-200/80 flex items-center gap-1.5 transition-colors shrink-0 shadow-2xs ml-0.5 text-xs font-semibold cursor-pointer"
+            title="Tải file Kế hoạch công tác (Mẫu 01) hoặc Danh mục (Mẫu 02): .docx, .xlsx, .pdf"
+          >
+            <Icon name="upload" className="w-4 h-4" />
+            <span className="hidden sm:inline">Tải file Mẫu 01/02</span>
+          </button>
+
+          <input
+            type="text"
+            value={inputPrompt}
+            onChange={(e) => setInputPrompt(e.target.value)}
+            onPaste={handlePaste}
+            onKeyDown={(e) => {
+              if (e.key === 'Enter' && !e.shiftKey) {
+                e.preventDefault();
+                handleSendMessage();
+              }
+            }}
+            placeholder="Đính kèm Mẫu 01/02 (.docx, .xlsx, .pdf) rồi nhập lệnh: Tạo mẫu 02, Tạo mẫu 3.1 đạt 58 điểm..."
+            disabled={isLoading}
+            className="flex-1 border-0 focus:outline-none focus:ring-0 text-sm text-slate-800 placeholder:text-slate-400 bg-transparent px-2"
+          />
+
+          {(() => {
+            const hasData = Boolean(inputPrompt.trim() || attachments.length > 0);
+            const isButtonDisabled = isLoading || !hasData;
+
+            return (
+              <button
+                type="submit"
+                disabled={isButtonDisabled}
+                className={`px-4 py-2 mr-0.5 rounded-xl font-extrabold text-sm flex items-center gap-2 transition-all duration-200 shrink-0 ${
+                  isButtonDisabled
+                    ? 'bg-slate-200 text-slate-400 cursor-not-allowed border border-slate-300/40 opacity-75'
+                    : 'bg-indigo-600 hover:bg-indigo-700 text-white shadow-md shadow-indigo-400/30 active:scale-95 cursor-pointer'
+                }`}
+                title={hasData ? 'Gửi cho Trợ lý chấm KPI' : 'Vui lòng nhập lệnh hoặc tải tệp đính kèm'}
+              >
+                <svg className="w-4 h-4 text-white fill-none stroke-current stroke-2" viewBox="0 0 24 24">
+                  <path d="M22 2L11 13M22 2l-7 20-4-9-9-4 20-7z" />
+                </svg>
+                <span>Gửi AI</span>
+              </button>
+            );
+          })()}
+        </form>
+      </div>
+
+      {/* Modal Xem Quy chuẩn & System Instruction */}
+      <KpiAssistantGuideModal
+        isOpen={isGuideOpen}
+        onClose={() => setIsGuideOpen(false)}
+        systemInstruction={systemInstruction}
+      />
+
+      {/* Confirmation Dialog Popup for Clear Chat */}
+      {isConfirmClearOpen && (
+        <ConfirmModal
+          title="Làm mới phiên Trợ lý chấm KPI"
+          message="Bạn có chắc chắn muốn xóa toàn bộ lịch sử hội thoại và dữ liệu tệp KPI hiện tại của phiên này?"
+          onClose={() => setIsConfirmClearOpen(false)}
+          onConfirm={handleConfirmClearChat}
+        />
+      )}
     </div>
   );
 }

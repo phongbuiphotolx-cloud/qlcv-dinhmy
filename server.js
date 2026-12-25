@@ -22,6 +22,8 @@ const express = require('express');
 const cors = require('cors');
 const googleSheets = require('./googleSheets');
 const geminiService = require('./geminiService');
+const kpiGeminiService = require('./kpiGeminiService');
+const kpiDocxBuilder = require('./kpiDocxBuilder');
 
 const app = express();
 const PORT = process.env.PORT || 8080;
@@ -591,6 +593,93 @@ app.post('/api/ai/doc-naming', async (req, res) => {
     res.json(result);
   } catch (err) {
     console.error('Lỗi [POST /api/ai/doc-naming]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 8. GET /api/ai/kpi-config (Xem cấu hình System Instruction & quy chuẩn Trợ lý chấm KPI)
+app.get('/api/ai/kpi-config', (req, res) => {
+  res.json({
+    success: true,
+    module: 'Trợ lý chấm KPI',
+    route: '/tro-ly-cham-kpi',
+    systemInstruction: kpiGeminiService.KPI_SYSTEM_INSTRUCTIONS,
+    axes: kpiDocxBuilder.AXES_CONFIG,
+    templates: [
+      { id: 'mau02', label: 'Mẫu số 02 - Bảng Danh mục sản phẩm/công việc cụ thể', orientation: 'A4 ngang (29,7 × 21,0 cm)', columns: 10 },
+      { id: 'mau31', label: 'Mẫu số 3.1 - Bảng chấm điểm KPI của cá nhân', orientation: 'A4 ngang (29,7 × 21,0 cm)', columns: 15 },
+      { id: 'mau32', label: 'Mẫu số 3.2 - Bản tự đánh giá, chấm điểm và xếp loại', orientation: 'A4 ngang (29,7 × 21,0 cm)', columns: 'Phần A (7 cột) & Phần B (8 cột)' }
+    ]
+  });
+});
+
+// 9. POST /api/ai/kpi-assistant (Trợ lý chấm KPI — hoàn toàn độc lập với Trợ lý định danh mã văn bản)
+app.post('/api/ai/kpi-assistant', async (req, res) => {
+  try {
+    const { prompt = '', attachments = [], history = [], kpiContext = null } = req.body || {};
+    const result = await kpiGeminiService.generateKpiAssistantResponse({
+      prompt,
+      attachments,
+      history,
+      kpiContext
+    });
+    res.json(result);
+  } catch (err) {
+    console.error('Lỗi [POST /api/ai/kpi-assistant]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 10. POST /api/ai/kpi-export-docx (Xuất trực tiếp file Word .docx A4 ngang chuẩn khóa bảng - stateless)
+app.post('/api/ai/kpi-export-docx', (req, res) => {
+  try {
+    const { template = 'mau31', kpiData } = req.body || {};
+    if (!kpiData || (!Array.isArray(kpiData.tasks) && !Array.isArray(kpiData.axes))) {
+      return res.status(400).json({
+        success: false,
+        error: 'Thiếu dữ liệu KPI cá nhân để xuất file .docx. Vui lòng tải file Kế hoạch công tác (Mẫu 01) hoặc Danh mục công việc (Mẫu 02) trước.'
+      });
+    }
+    const { buffer, filename } = kpiDocxBuilder.generateKpiDocxByTemplate(template, kpiData);
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="${filename}"; filename*=UTF-8''${encodeURIComponent(filename)}`);
+    res.send(buffer);
+  } catch (err) {
+    console.error('Lỗi [POST /api/ai/kpi-export-docx]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 11. GET /api/ai/kpi-download/:fileId (Tải file .docx đã sinh trong phiên)
+app.get('/api/ai/kpi-download/:fileId', (req, res) => {
+  try {
+    const entry = kpiGeminiService.getGeneratedFile(req.params.fileId);
+    if (!entry) {
+      return res.status(404).json({ success: false, error: 'Liên kết tải file đã hết hạn. Vui lòng nhấn nút tải trực tiếp trên khung chat để xuất lại file.' });
+    }
+    res.setHeader('Content-Type', 'application/vnd.openxmlformats-officedocument.wordprocessingml.document');
+    res.setHeader('Content-Disposition', `attachment; filename="${entry.filename}"; filename*=UTF-8''${encodeURIComponent(entry.filename)}`);
+    res.send(entry.buffer);
+  } catch (err) {
+    console.error('Lỗi [GET /api/ai/kpi-download]:', err.message);
+    res.status(500).json({ success: false, error: err.message });
+  }
+});
+
+// 12. POST /api/ai/kpi-preview-html (Render trực tiếp từ file .docx A4 ngang sang HTML để xem trước trong khung chat)
+app.post('/api/ai/kpi-preview-html', (req, res) => {
+  try {
+    const { template = 'mau31', kpiData } = req.body || {};
+    if (!kpiData || (!Array.isArray(kpiData.tasks) && !Array.isArray(kpiData.axes))) {
+      return res.status(400).json({
+        success: false,
+        error: 'Thiếu dữ liệu KPI để xem trước tài liệu.'
+      });
+    }
+    const preview = kpiDocxBuilder.generateKpiPreviewHtml(template, kpiData);
+    res.json({ success: true, ...preview });
+  } catch (err) {
+    console.error('Lỗi [POST /api/ai/kpi-preview-html]:', err.message);
     res.status(500).json({ success: false, error: err.message });
   }
 });
